@@ -79,6 +79,18 @@ h1 { margin: 4px 0 0; font-size: 1.75rem; font-weight: 700; letter-spacing: -.04
 .tile:hover span, .tile:active span { color: var(--white); }
 .tile:hover img, .tile:active img { filter: brightness(0) invert(1); }
 
+/* The store: one wide tile right under the ask, with four things it sells. */
+.store { display: grid; gap: 12px; margin: 6px 6px 6px 0; padding: 14px; border: 3px solid var(--white); box-shadow: 6px 6px 0 var(--red); text-decoration: none; }
+.store-shelf { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.store-shelf img { display: block; width: 100%; height: auto; aspect-ratio: 1 / 1; object-fit: cover; background: #242424; }
+.store-shelf img.store-fit { object-fit: contain; background: var(--white); }
+.store-copy { display: grid; gap: 4px; padding-right: 30px; position: relative; }
+.store-copy::after { content: "→"; position: absolute; top: 50%; right: 2px; transform: translateY(-50%); font-size: 1.2rem; }
+.store strong { font-size: 1.35rem; font-weight: 700; letter-spacing: -.03em; line-height: 1.1; }
+.store-copy > span { color: var(--muted); font-size: .8125rem; line-height: 1.3; }
+.store:hover, .store:active { border-color: var(--red-button); background: var(--red-button); }
+.store:hover .store-copy > span, .store:active .store-copy > span { color: var(--white); }
+
 .group { margin: 14px 0 0; color: var(--muted); font-size: .75rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 
 /* Streaming services and socials use white Simple Icons logos (assets/brand/icons/, see ASSETS.md). */
@@ -110,6 +122,16 @@ footer p a { display: inline-flex; align-items: center; min-height: 44px; }
   </div>
 
   <a class="link link-red" href="/donate"><strong>Help me write #<span data-song-day="tomorrow">6504</span></strong><span>Become a monthly patron. First goal: $3,000 a month.</span></a>
+
+  <a class="store" href="/store/">
+    <span class="store-shelf">
+      <img src="https://f4.bcbits.com/img/a2220269328_2.jpg" alt="" width="350" height="350" referrerpolicy="no-referrer">
+      <img class="store-fit" src="https://cottonbureau.com/mockup?default=1&amp;hash=LSmS&amp;pid=115154&amp;w=1024" alt="" width="1024" height="1024" referrerpolicy="no-referrer">
+      <img class="store-fit" src="https://cottonbureau.com/mockup?default=1&amp;hash=FeeW&amp;pid=115389&amp;w=1024" alt="" width="1024" height="1024" referrerpolicy="no-referrer">
+      <img src="https://prints.songaday.studio/centered-v4-original-color/preview/015.jpg" alt="" width="1024" height="1024" referrerpolicy="no-referrer">
+    </span>
+    <span class="store-copy"><strong>Store</strong><span>Albums, the Songs Hat and Songs Shirt, posters.</span></span>
+  </a>
 
   <div class="tiles">
     <a class="tile" href="/games"><img src="/assets/icons/96/gamer.png" alt="" width="48" height="48"><strong>Games</strong><span>Free browser games.</span></a>
