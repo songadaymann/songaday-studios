@@ -19,7 +19,7 @@ import {
   loadByShareToken, loadByToken, newToken, newYorkDate, parseDollars, placeInLine, readForm, shortDate, siteOrigin,
   sniffAudio, transitionProblem, visitorKey
 } from './commission-core.mjs';
-import { SUBJECT_SQL, claimLapsedBefore, emailParts, flushOutbox, queueEmail } from './commission-email.mjs';
+import { claimLapsedBefore, emailParts, flushOutbox, queueEmail } from './commission-email.mjs';
 import {
   SESSION_ID, StripeError, createCheckout, ensurePlanSchedule, handleStripeWebhook, paymentProblem, settleCheckoutSession, stopPlan, stripe
 } from './commission-stripe.mjs';
@@ -210,8 +210,8 @@ export async function createRequest(env, answers, { memoKey = null, now = new Da
   const actual = await placeInLine(db, id);
   if (actual !== position) {
     const { subject, text, html } = emailParts(env, 'received', row, { now, position: actual });
-    await db.prepare(`UPDATE outbox SET position = ?, subject = ${SUBJECT_SQL}, text = ?, html = ? WHERE once_key = ?
-      AND sent_at IS NULL AND claimed_at IS NULL`).bind(actual, subject, token, text, html, `received:${token}`).run();
+    await db.prepare(`UPDATE outbox SET position = ?, subject = ?, text = ?, html = ? WHERE once_key = ?
+      AND sent_at IS NULL AND claimed_at IS NULL`).bind(actual, subject, text, html, `received:${token}`).run();
   }
   return { id, token, position: actual, held: false };
 }

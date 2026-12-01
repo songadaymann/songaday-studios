@@ -13,7 +13,10 @@ import { promisify } from 'node:util';
 import worker from '../worker.mjs';
 
 const root = new URL('../', import.meta.url);
-export const migration = await readFile(new URL('commission-migrations/0001_commissions.sql', root), 'utf8');
+// The commission tables as the live database has them: the first migration and the later ones
+// that change those tables (the store's and the Donate test's tests load their own).
+export const migration = (await Promise.all(['0001_commissions.sql', '0006_writing.sql']
+  .map((name) => readFile(new URL(`commission-migrations/${name}`, root), 'utf8')))).join('\n');
 
 // D1's prepare/bind/all/first/run/batch over node:sqlite. A batch is one transaction, like D1's.
 // Each call runs synchronously, so two "concurrent" requests interleave only at awaits, as they

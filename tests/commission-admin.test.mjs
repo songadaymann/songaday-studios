@@ -169,7 +169,7 @@ test('delivering stores the song, marks it delivered and emails them the title',
   assert.match(row.audio_key, new RegExp(`^songs/${id}/[0-9a-f]{16}\\.mp3$`));
   assert.equal(env.COMMISSION_FILES.objects.get(row.audio_key).httpMetadata.contentType, 'audio/mpeg');
   const [email] = env.COMMISSIONS_DB.rows('outbox', "kind = 'delivered'");
-  assert.equal(email.subject, `Your song is ready (request ${id})`);
+  assert.equal(email.subject, 'Your song is ready');
   assert.match(email.text, /I finished your song for Siobhan, my sister\. It's called "Forty & Fabulous"\./);
   assert.match(email.html, /Forty &amp; Fabulous/);
   assert.match(email.text, /spread it over 3, 6 or 12 months/);
@@ -263,7 +263,7 @@ test('every move goes through the transition rules, and a refused one is a 409',
   assert.ok(status().writing_at);
   // The buyer hears it, since their Cancel is gone from here on.
   const [started] = env.COMMISSIONS_DB.rows('outbox', "kind = 'writing'");
-  assert.equal(started.subject, `I've started writing your song (request ${id})`);
+  assert.equal(started.subject, "I've started writing your song");
   assert.match(started.text, /I've started writing your song for Siobhan, my sister\. I'll email you as soon as it's ready\./);
   assert.match(started.text, /it can't be cancelled from your page/);
   const again = await post(env, id, { action: 'writing' });
@@ -450,11 +450,16 @@ test('Delete for good removes a request with no payments, and blanks one with pa
   const paid = await makeRequest(env, { email: 'paid@example.com', story: 'Paid for, then asked to be forgotten.' });
   await deliver(env, paid.id);
   await post(env, paid.id, { action: 'paid', amount: '300', method: 'venmo', note: 'Venmo @paid-person' });
+  // The Write page's two documents and the final lyrics hold their story too.
+  await asAdmin(env, `/commission/admin/${paid.id}/write`, urlencoded({ action: 'final', notes: 'Paid for, then asked to be forgotten.', lyrics: 'Paid for, then forgotten' }, { Origin: LOCAL }));
+  assert.ok(env.COMMISSIONS_DB.one('SELECT final_lyrics FROM requests WHERE id = ?', paid.id).final_lyrics);
   await post(env, paid.id, { action: 'delete', confirm: 'yes' });
   const row = env.COMMISSIONS_DB.one('SELECT * FROM requests WHERE id = ?', paid.id);
   assert.ok(row.deleted_at);
   assert.equal(row.status, 'cancelled');
   assert.deepEqual([row.buyer_name, row.buyer_email, row.email_key, row.recipient, row.story, row.title, row.audio_key], ['', '', '', '', '', null, null]);
+  assert.deepEqual([row.work_notes, row.work_lyrics, row.work_saved_at, row.final_lyrics, row.final_at], [null, '', null, null, null]);
+  assert.equal((await asAdmin(env, `/commission/admin/${paid.id}/write`)).status, 410);
   // Every column that could name them is blank: nothing in the row still says paid@.
   assert.doesNotMatch(JSON.stringify(row), /paid@|Paid for, then/);
   assert.notEqual(row.token, paid.token);
@@ -544,7 +549,7 @@ test('a button press lost to a sign-in comes back to a page that says so, and ch
   const { id } = await makeRequest(env);
   const status = () => env.COMMISSIONS_DB.one('SELECT status FROM requests WHERE id = ?', id).status;
   const detail = await (await asAdmin(env, `/commission/admin/${id}`)).text();
-  assert.match(detail, /<form method="post" action="\?again"><input type="hidden" name="action" value="writing"><button type="submit" class="quiet">Start writing<\/button><\/form>/);
+  assert.match(detail, /<form method="post" action="\?again"><input type="hidden" name="action" value="writing"><button type="submit" class="quiet">Start writing \(emails them\)<\/button><\/form>/);
   assert.match(await (await asAdmin(env, '/commission/admin')).text(), new RegExp(`<form method="post" action="/commission/admin/${id}\\?again">`));
 
   // Access turns the press into a plain GET of the form's address once the sign-in is done.
@@ -565,4 +570,131 @@ test('a button press lost to a sign-in comes back to a page that says so, and ch
   assert.equal(pressed.status, 303);
   assert.equal(pressed.headers.get('Location'), `/commission/admin/${id}?done=writing`);
   assert.equal(status(), 'writing');
+});
+
+// ---- Write -----------------------------------------------------------------------------------
+
+const write = (env, id, fields, headers = {}) => asAdmin(env, `/commission/admin/${id}/write`, urlencoded(fields, { Origin: LOCAL, ...headers }));
+const saveJson = (env, id, fields) => write(env, id, { action: 'save', ...fields }, { Accept: 'application/json' });
+
+test('Write puts everything they told me on the left and a blank page on the right, and tells nobody', async () => {
+  const env = await commissionEnv();
+  const { id } = await makeRequest(env, { story: 'She sings <b>Dolly</b> in the car.\n\nAnd hums at the stove.', memo: [audio.m4a(), 'names.m4a', 'audio/mp4'] });
+  const emails = env.COMMISSIONS_DB.rows('outbox').length;
+  const response = await asAdmin(env, `/commission/admin/${id}/write`);
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  // The left side, as plain text: escaped, with a newline after the tag that the parser drops.
+  const left = html.match(/<textarea id="notes"[^>]*>\n([\s\S]*?)<\/textarea>/)[1];
+  assert.equal(left, 'For: Siobhan, my sister, My sister\nOccasion: A 40th birthday\nFrom: Pat Doe\n\nNames:\nSiobhan (shi-VAWN), her dog Biscuit\n\nThe story:\nShe sings &lt;b&gt;Dolly&lt;/b&gt; in the car.\n\nAnd hums at the stove.\n\nLeave out:\nHer ex.');
+  assert.match(html, /<textarea id="lyrics" name="lyrics" maxlength="50000" autocomplete="off">\n<\/textarea>/);
+  assert.match(html, new RegExp(`<audio controls preload="none" src="/commission/admin/${id}/memo"`));
+  assert.match(html, /font: 400 20px\/1\.45 Helvetica/);
+  assert.match(html, /Just for you: nothing here emails them\./);
+  // Its one script runs under a nonce, and may post back here.
+  const nonce = /<script nonce="([0-9a-f]{32})">/.exec(html)[1];
+  const policy = response.headers.get('Content-Security-Policy');
+  assert.equal(policy, ADMIN_CSP.replace("style-src 'unsafe-inline'; ", `style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'; `));
+  assert.equal(html.match(/<script/g).length, 1);
+  // Opening it changes nothing for the buyer.
+  assert.equal(env.COMMISSIONS_DB.one('SELECT status FROM requests WHERE id = ?', id).status, 'requested');
+  assert.equal(env.COMMISSIONS_DB.rows('outbox').length, emails);
+  // The line and the request page both lead here; Start writing says what it does.
+  const line = await (await asAdmin(env, '/commission/admin')).text();
+  assert.match(line, new RegExp(`<a class="button quiet" href="/commission/admin/${id}/write">Write</a>`));
+  assert.match(line, /Start writing \(emails them\)/);
+  assert.match(await (await asAdmin(env, `/commission/admin/${id}`)).text(), new RegExp(`<a class="button" href="/commission/admin/${id}/write">Write</a> Just for you`));
+});
+
+test('Write saves both sides exactly as typed, and only both together', async () => {
+  const env = await commissionEnv();
+  const { id } = await makeRequest(env);
+  const emails = env.COMMISSIONS_DB.rows('outbox').length;
+  const notes = 'Galway, Boston\n\n\n\nDolly in the car   ';
+  const lyrics = '\nVerse one\r\nline two\n\n\nChorus\u0007';
+  const response = await saveJson(env, id, { notes, lyrics });
+  assert.equal(response.status, 200);
+  const { ok, saved_at } = await response.json();
+  assert.ok(ok);
+  const row = env.COMMISSIONS_DB.one('SELECT * FROM requests WHERE id = ?', id);
+  // Blank lines and spaces kept; only Windows line endings and control characters changed.
+  assert.deepEqual([row.work_notes, row.work_lyrics, row.work_saved_at], [notes, '\nVerse one\nline two\n\n\nChorus', saved_at]);
+  assert.equal(row.final_lyrics, null);
+  assert.equal(row.status, 'requested');
+  assert.equal(env.COMMISSIONS_DB.rows('outbox').length, emails);
+
+  // The page comes back with what was saved, a leading blank line and all, not their answers.
+  const html = await (await asAdmin(env, `/commission/admin/${id}/write`)).text();
+  assert.match(html, /<textarea id="notes"[^>]*>\nGalway, Boston\n\n\n\nDolly in the car   <\/textarea>/);
+  assert.match(html, /<textarea id="lyrics"[^>]*>\n\nVerse one\nline two/);
+  assert.match(html, new RegExp(`data-saved="${saved_at}"`));
+  assert.match(html, /<span id="saved" role="status">Saved [A-Z][a-z]{2} \d+, \d+:\d\d [AP]M<\/span>/);
+  // Everything deleted from the left is saved as empty, not put back.
+  await saveJson(env, id, { notes: '', lyrics: 'Verse one' });
+  assert.equal(env.COMMISSIONS_DB.one('SELECT work_notes FROM requests WHERE id = ?', id).work_notes, '');
+  assert.match(await (await asAdmin(env, `/commission/admin/${id}/write`)).text(), /<textarea id="notes"[^>]*>\n<\/textarea>/);
+
+  // A save missing a side would blank it, so it's refused; so is one over the limit.
+  const missing = await saveJson(env, id, { lyrics: 'only the right side' });
+  assert.equal(missing.status, 400);
+  assert.match((await missing.json()).error, /didn’t come through/);
+  const long = await saveJson(env, id, { notes: '', lyrics: 'x'.repeat(50_001) });
+  assert.equal(long.status, 413);
+  assert.equal((await long.json()).error, 'Each side can be up to 50,000 characters.');
+  assert.equal(env.COMMISSIONS_DB.one('SELECT work_lyrics FROM requests WHERE id = ?', id).work_lyrics, 'Verse one');
+  // Posts from elsewhere are refused like every admin post.
+  assert.equal((await write(env, id, { action: 'save', notes: '', lyrics: 'hijacked' }, { Origin: 'https://evil.example' })).status, 403);
+  // Without the script, Save posts the page and comes back to it.
+  const plain = await write(env, id, { action: 'save', notes: 'n', lyrics: 'Verse one, again' });
+  assert.equal(plain.status, 303);
+  assert.equal(plain.headers.get('Location'), `/commission/admin/${id}/write`);
+  assert.equal((await asAdmin(env, `/commission/admin/${id + 1}/write`)).status, 404);
+});
+
+test('Final lyrics keeps a copy that Deliver starts from, and the buyer never sees any of it before delivery', async () => {
+  const env = await commissionEnv();
+  const { id, token } = await makeRequest(env);
+  assert.equal((await write(env, id, { action: 'final', notes: 'left', lyrics: '   ' })).status, 400, 'nothing to keep');
+  assert.equal(env.COMMISSIONS_DB.one('SELECT final_lyrics FROM requests WHERE id = ?', id).final_lyrics, null);
+
+  const response = await write(env, id, { action: 'final', notes: 'Biscuit', lyrics: 'Siobhan, Siobhan\nsinging Dolly in the car\n\n\n\nBiscuit barks along  ' });
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get('Location'), `/commission/admin/${id}/write`);
+  const row = env.COMMISSIONS_DB.one('SELECT * FROM requests WHERE id = ?', id);
+  // The working copy stays as typed; the kept one is tidied for delivering.
+  assert.equal(row.work_lyrics, 'Siobhan, Siobhan\nsinging Dolly in the car\n\n\n\nBiscuit barks along  ');
+  assert.equal(row.final_lyrics, 'Siobhan, Siobhan\nsinging Dolly in the car\n\nBiscuit barks along');
+  assert.equal(row.final_at, row.work_saved_at);
+  assert.equal(row.lyrics, null);
+  assert.equal(row.status, 'requested');
+
+  assert.match(await (await asAdmin(env, `/commission/admin/${id}/write`)).text(), new RegExp(`Final lyrics kept [A-Z][a-z]{2} \\d+, [^·]+ · <a href="/commission/admin/${id}#deliver">Deliver →</a>`));
+  const detail = await (await asAdmin(env, `/commission/admin/${id}`)).text();
+  assert.match(detail, /<h3>Final lyrics, kept [^<]+<\/h3>\n<pre class="lyrics">Siobhan, Siobhan\nsinging Dolly in the car\n\nBiscuit barks along<\/pre>/);
+  assert.match(detail, /<li>Final lyrics [A-Z][a-z]{2} \d+<\/li>/);
+  assert.match(detail, /<label>Lyrics <span>The final lyrics from Write\.<\/span><textarea name="lyrics" maxlength="20000" rows="10">\nSiobhan, Siobhan\nsinging Dolly/);
+
+  // Their page and the share link show nothing of it.
+  const theirs = await (await call(env, `/commission/s/${token}`)).text();
+  assert.doesNotMatch(theirs, /Siobhan, Siobhan|Biscuit barks/);
+  // Once delivered, the delivered lyrics are what the form shows, and the kept copy stays.
+  await deliver(env, id, { lyrics: 'What went out' });
+  const after = await (await asAdmin(env, `/commission/admin/${id}`)).text();
+  assert.match(after, /<textarea name="lyrics" maxlength="20000" rows="10">\nWhat went out<\/textarea>/);
+  assert.match(after, /<pre class="lyrics">Siobhan, Siobhan/);
+});
+
+test('Write under Access: its policy names the sign-in too, and a save lost to the sign-in says so', async () => {
+  const { env, team, certs, token } = await withAccess();
+  const { id } = await makeRequest(env);
+  const response = await call(env, `/commission/admin/${id}/write`, { headers: { 'Cf-Access-Jwt-Assertion': await token() } }, certs);
+  assert.equal(response.status, 200);
+  const policy = response.headers.get('Content-Security-Policy');
+  assert.match(policy, /script-src 'nonce-[0-9a-f]{32}'; connect-src 'self';/);
+  assert.match(policy, new RegExp(`form-action 'self' ${team};`));
+  // Final lyrics posted after the sign-in ran out comes back as a GET with ?again.
+  const local = await commissionEnv();
+  const one = await makeRequest(local);
+  const lost = await (await asAdmin(local, `/commission/admin/${one.id}/write?again`)).text();
+  assert.match(lost, new RegExp(`<a href="/commission/admin/${one.id}/write">Go back and do it again</a>`));
 });

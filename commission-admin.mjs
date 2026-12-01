@@ -2,7 +2,8 @@
 // the Access token itself (RS256 against the team's certs, with the application's audience) and
 // an ADMIN_EMAILS allowlist behind it, and fails closed: without Access set up, the admin works
 // only on localhost (wrangler dev) with COMMISSION_ADMIN_LOCAL=yes, a dev-only var. The pages
-// render on the server and run no script at all.
+// render on the server and run no script, but for the Write page's saving as he types (one
+// inline script, allowed by a nonce on that page alone).
 import { escapeHtml } from './fumble-page.mjs';
 import { serveMedia } from './media.mjs';
 import {
@@ -128,7 +129,9 @@ export async function accessIdentity(request, env, url) {
 // button press with a redirect to its sign-in on the team domain; under 'self' alone the
 // browser blocks that hop, the button does nothing, and the only clue is in the console
 // (2026-11-16, on a request page left open while the song was written).
-const adminPolicy = (signIn = '') => `default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; form-action 'self'${signIn ? ` ${signIn}` : ''}; base-uri 'none'; frame-ancestors 'none'`;
+// The Write page adds its one script, by nonce, and lets it post back here (connect-src).
+const adminPolicy = (signIn = '', nonce = '') => `default-src 'none'; style-src 'unsafe-inline'; ${nonce ? `script-src 'nonce-${nonce}'; connect-src 'self'; ` : ''}img-src 'self' data:; media-src 'self'; form-action 'self'${signIn ? ` ${signIn}` : ''}; base-uri 'none'; frame-ancestors 'none'`;
+const FORM_ACTION = "form-action 'self';";
 
 const ADMIN_HEADERS = {
   'Content-Type': 'text/html; charset=utf-8',
@@ -198,6 +201,7 @@ th, td { padding: 6px 8px; border-bottom: 1px solid #ccc; text-align: left; vert
 .table { overflow-x: auto; }
 .link { font: 14px/1.4 ui-monospace, Menlo, monospace; word-break: break-all; user-select: all; background: #fff; padding: 8px; border: 1px dashed #111; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #fff; padding: 12px; border: 1px solid #111; font-size: 15px; }
+pre.lyrics { font: inherit; }
 details { margin: 0 0 16px; }
 summary { cursor: pointer; font-weight: 700; }
 .pager { display: flex; justify-content: space-between; margin-top: 16px; }
@@ -206,13 +210,29 @@ form.search label { flex: 1; margin: 0; }
 .watch { margin: 0 0 20px; padding: 12px 16px; background: #fff; border: 2px solid #ff2445; overflow-wrap: anywhere; }
 .watch h2 { margin: 0 0 8px; font-size: 18px; }
 .watch ul { margin: 0; padding-left: 20px; }
+body.write { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+body.write main { flex: 1; min-height: 0; width: 100%; max-width: none; padding: 12px 16px 16px; }
+#desk { display: flex; flex-direction: column; height: 100%; }
+.desk-bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 0 0 12px; font-size: 15px; }
+.desk-bar .grow { flex: 1; }
+.desk { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.sheet { display: flex; flex-direction: column; min-height: 0; }
+.sheet label { margin: 0 0 6px; font-size: 15px; }
+.sheet audio { margin: 0 0 8px; }
+/* TextEdit's 20 pt Helvetica at 100% is 20 px here: a Mac point and a CSS pixel are the same size on screen. */
+.sheet textarea { flex: 1; min-height: 0; margin: 0; padding: 24px 28px; border: 1px solid #c8c4bb; resize: none; font: 400 20px/1.45 Helvetica, "Helvetica Neue", Arial, sans-serif; }
+@media (max-width: 760px) {
+  body.write { height: auto; }
+  .desk { grid-template-columns: minmax(0, 1fr); }
+  .sheet textarea { min-height: 70vh; flex: none; }
+}
 @media (max-width: 560px) {
   dl { grid-template-columns: minmax(0, 1fr); gap: 0; }
   dt { margin-top: 10px; }
 }
 `;
 
-function layout(title, identity, body) {
+function layout(title, identity, body, { page = '', script = '' } = {}) {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -222,18 +242,19 @@ function layout(title, identity, body) {
 <title>${escapeHtml(title)} · Commissions</title>
 <style>${STYLE}</style>
 </head>
-<body>
+<body${page ? ` class="${page}"` : ''}>
 <header><p><strong><a href="/commission/admin">Commissions</a></strong> · Signed in as ${escapeHtml(identity === 'local' ? 'local (wrangler dev)' : identity)}</p></header>
 <main>
 ${body}
-</main>
+</main>${script}
 </body>
 </html>
 `;
 }
 
-const html = (request, body, status = 200) =>
-  new Response(request.method === 'HEAD' ? null : body, { status, headers: ADMIN_HEADERS });
+const html = (request, body, status = 200, nonce = '') => new Response(request.method === 'HEAD' ? null : body, {
+  status, headers: nonce ? { ...ADMIN_HEADERS, 'Content-Security-Policy': adminPolicy('', nonce) } : ADMIN_HEADERS
+});
 const forbidden = (text = 'The admin isn’t set up yet, or you’re not signed in.') =>
   new Response(`<!doctype html><meta charset="utf-8"><title>Not allowed</title><p>${escapeHtml(text)}</p>`, { status: 403, headers: ADMIN_HEADERS });
 const back = (location) => new Response(null, { status: 303, headers: { Location: location, 'Cache-Control': 'no-store' } });
@@ -257,9 +278,12 @@ function deadlineTag(request, today) {
 }
 
 const STATUS_WORDS = { held: 'held', requested: 'in line', writing: 'being written', delivered: 'delivered', cancelled: 'cancelled' };
+// The button that tells the buyer (and takes away their Cancel), named so it isn't mistaken for
+// Write, which tells nobody.
+const START_WRITING = 'Start writing (emails them)';
 
 // Every answer, in full, so Jonathan can write from the card. Links in answers stay plain text.
-// "Request 57" is the number in every email's subject; "#12 in line" is its place.
+// "Request 57" is its number here (buyers never see it); "#12 in line" is its place.
 function card(request, { position = null, today, now, full = false }) {
   const where = `Request ${request.id} · ${position ? `#${position} in line` : STATUS_WORDS[request.status]}`;
   const meta = [
@@ -288,7 +312,8 @@ function card(request, { position = null, today, now, full = false }) {
   ].filter(([, value]) => value);
   const actions = full ? '' : `<div class="actions">
     ${request.status === 'held' ? `<form method="post" action="/commission/admin/${request.id}?again"><input type="hidden" name="action" value="let-in"><button type="submit" class="quiet">Let in</button></form>` : ''}
-    ${request.status === 'requested' ? `<form method="post" action="/commission/admin/${request.id}?again"><input type="hidden" name="action" value="writing"><input type="hidden" name="back" value="line"><button type="submit" class="quiet">Start writing</button></form>` : ''}
+    ${request.status === 'requested' ? `<form method="post" action="/commission/admin/${request.id}?again"><input type="hidden" name="action" value="writing"><input type="hidden" name="back" value="line"><button type="submit" class="quiet">${START_WRITING}</button></form>` : ''}
+    ${['requested', 'writing'].includes(request.status) ? `<a class="button quiet" href="/commission/admin/${request.id}/write">Write</a>` : ''}
     <a class="button" href="/commission/admin/${request.id}">Open &amp; deliver →</a>
   </div>`;
   return `<article class="card" id="r${request.id}">
@@ -352,8 +377,8 @@ ${TABS.map(([name, label], index) => name === 'held' && !counts[index] && curren
 
 // ---- Pages ----------------------------------------------------------------------------------
 
-// Replies to buyer emails come from the buyer's address, with "(request 57)" in the subject:
-// either finds the request, in any state.
+// A reply to a buyer email comes from the buyer's address, which finds the request in any
+// state; so does its number, which the admin shows (the emails don't).
 async function searchPage(request, env, url, identity, now, q) {
   const db = env.COMMISSIONS_DB;
   const number = /^#?(?:request\s*)?(\d{1,10})$/i.exec(q)?.[1];
@@ -447,7 +472,7 @@ const DONE = {
 
 function timeline(request, now) {
   const events = [
-    ['Received', request.requested_at], ['Writing', request.writing_at], ['Delivered', request.delivered_at],
+    ['Received', request.requested_at], ['Writing', request.writing_at], ['Final lyrics', request.final_at], ['Delivered', request.delivered_at],
     ['Paid', request.paid_at], ['Reminder sent', request.reminded_at],
     ['Cancelled' + (request.cancelled_by ? ` by ${request.cancelled_by}` : ''), request.cancelled_at],
     ['Archived', request.archived_at]
@@ -490,11 +515,16 @@ ${allowed('undeliver') ? `<details><summary>Undo delivery</summary><p>For a song
   ${hidden('action', 'deliver')}${hidden('form_id', randomHex(16))}
   <label>Title<input type="text" name="title" maxlength="${LIMITS.title}" required value="${escapeHtml(r.title ?? '')}"></label>
   <label>Song file <span>MP3, M4A or WAV, up to ${SONG_MAX_BYTES / 1024 / 1024} MB${delivered ? '. Leave it empty to keep the current one.' : '.'}</span><input type="file" name="song" accept="audio/*"${delivered ? '' : ' required'}></label>
-  <label>Lyrics<textarea name="lyrics" maxlength="${LIMITS.lyrics}" rows="10">${escapeHtml(r.lyrics ?? '')}</textarea></label>
+  <label>Lyrics${!delivered && r.final_lyrics ? ' <span>The final lyrics from Write.</span>' : ''}<textarea name="lyrics" maxlength="${LIMITS.lyrics}" rows="10">\n${escapeHtml(r.lyrics ?? r.final_lyrics ?? '')}</textarea></label>
   <label>Video link <span>Optional, https only (an unlisted YouTube link, say).</span><input type="url" name="video_url" maxlength="${LIMITS.video_url}" value="${escapeHtml(r.video_url ?? '')}"></label>
   <label class="check"><input type="checkbox" name="email_them" value="yes"${delivered ? '' : ' checked'}> Email them${delivered ? ' that I updated it' : ''}</label>
   <button type="submit">${delivered ? 'Save changes' : 'Deliver'}</button>
 </form>` : '';
+
+  const writing = r.deleted_at ? '' : `<h2>Writing</h2>
+<p class="actions"><a class="button" href="/commission/admin/${r.id}/write">Write</a> Just for you: nothing there emails them.${r.work_saved_at ? ` Last saved ${escapeHtml(savedWhen(r.work_saved_at, now))}.` : ''}</p>
+${r.final_lyrics !== null ? `<h3>Final lyrics, kept ${escapeHtml(savedWhen(r.final_at, now))}</h3>
+<pre class="lyrics">${escapeHtml(r.final_lyrics)}</pre>` : ''}`;
 
   const markPaid = allowed('paid') ? `<h2>Mark paid</h2>
 <form class="panel" method="post" action="?again">
@@ -521,7 +551,7 @@ ${allowed('undeliver') ? `<details><summary>Undo delivery</summary><p>For a song
 
   const moves = [
     allowed('let-in') ? button('let-in', 'Let in', 'quiet') : '',
-    allowed('writing') ? button('writing', 'Start writing', 'quiet') : '',
+    allowed('writing') ? button('writing', START_WRITING, 'quiet') : '',
     allowed('restore') ? button('restore', 'Put back in line', 'quiet', hidden('form_id', randomHex(16))) : '',
     allowed('archive') ? button('archive', 'Archive', 'quiet') : '',
     allowed('unarchive') ? button('unarchive', 'Unarchive', 'quiet') : ''
@@ -546,6 +576,7 @@ ${allowed('undeliver') ? `<details><summary>Undo delivery</summary><p>For a song
 ${done ? `<p class="done" role="status">${escapeHtml(done)}${next ? ` <a href="/commission/admin/${next}">Next in line →</a>` : ''}</p>` : ''}
 <h1>Request ${r.id}${r.recipient ? ` for ${escapeHtml(r.recipient)}` : ''}</h1>
 ${card(r, { position, today, now, full: true })}
+${writing}
 ${deliver}
 ${markPaid}
 ${payments.length || plans.length ? `<h2>Payments</h2>${planLines ? `<ul>${planLines}</ul>` : ''}${paymentRows ? `<div class="table"><table><thead><tr><th>Date</th><th>Kind</th><th>Amount</th><th>How</th><th>Note</th></tr></thead><tbody>${paymentRows}</tbody></table></div>` : ''}` : ''}
@@ -592,6 +623,191 @@ async function emailPage(request, env, identity, now, id) {
 <p>To ${escapeHtml(email.to_email)} · ${escapeHtml(email.kind)} · ${emailStatus(email, now)}${email.request_id ? ` · <a href="/commission/admin/${email.request_id}">#${email.request_id}</a>` : ''}</p>
 <pre>${escapeHtml(email.text)}</pre>
 <form method="post" action="/commission/admin/emails/${email.id}?again">${hidden('action', 'send')}<button type="submit">${email.sent_at || email.failed_at ? 'Resend' : 'Send now'}</button></form>`));
+}
+
+// ---- Write ----------------------------------------------------------------------------------
+
+// Writing the song, the way Jonathan does it in TextEdit: everything they told him on the left,
+// which he deletes from as he uses it, and the lyrics on the right, starting blank. It changes
+// nothing for the buyer and emails nobody (Start writing is the button that tells them). The
+// page saves as he types; "Final lyrics" keeps a copy of the right side, which Deliver starts
+// from. Both are his alone: the buyer's pages never read these columns.
+
+// "Dec 1, 2:14 PM", New York time.
+const savedWhen = (at, now) => `${shortDate(at, now)}, ${new Date(at).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' })}`;
+
+// The left side before he's touched it: their answers, as plain text, the way he'd paste them.
+export function theirWords(r) {
+  const line = (label, value) => value ? `${label}: ${value}` : '';
+  const block = (label, value) => value ? `${label}:\n${value}` : '';
+  return [
+    [line('For', [r.recipient, r.relationship].filter(Boolean).join(', ')), line('Occasion', r.occasion), line('From', r.buyer_name)].filter(Boolean).join('\n'),
+    block('Names', r.names), block('The story', r.story), block('Leave out', r.leave_out)
+  ].filter(Boolean).join('\n\n');
+}
+
+// What he typed, as he typed it: blank lines and spaces kept, only control characters dropped.
+const asTyped = (value) => String(value ?? '').normalize('NFC').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '');
+
+// Room for two full documents, sent as a form.
+const WRITE_MAX_BYTES = 1024 * 1024;
+const WRITE_ACTIONS = new Set(['save', 'final']);
+
+// The page's one script. It saves a second and a half after he stops typing (and on ⌘S or Save),
+// and keeps a copy in this browser until the save lands, so nothing typed is lost to a closed
+// tab or a sign-in that ran out: Access answers a save then with a redirect, the page says so
+// and links to a sign-in in a new tab, and the saves pick up again once he's back. The copy is
+// put back on the next visit only if nothing was saved since it was made.
+const WRITE_SCRIPT = `(() => {
+  const form = document.getElementById('desk');
+  const notes = form.elements.notes, lyrics = form.elements.lyrics, shown = document.getElementById('saved');
+  const key = 'commission-write-' + form.dataset.id;
+  let base = form.dataset.saved, dirty = false, busy = false, leaving = false, timer = 0;
+  const say = (text, link) => {
+    shown.textContent = text;
+    if (link) {
+      const a = document.createElement('a');
+      a.href = location.pathname; a.target = '_blank'; a.textContent = link;
+      shown.append(' ', a);
+    }
+  };
+  const keep = () => { try { localStorage.setItem(key, JSON.stringify({ base, notes: notes.value, lyrics: lyrics.value })); } catch {} };
+  const forget = () => { try { localStorage.removeItem(key); } catch {} };
+  const soon = (ms) => { clearTimeout(timer); timer = setTimeout(save, ms); };
+  async function save() {
+    clearTimeout(timer);
+    if (busy) return soon(500);
+    busy = true;
+    const sent = { notes: notes.value, lyrics: lyrics.value };
+    let retry = 0;
+    try {
+      const response = await fetch(location.pathname, {
+        method: 'POST', redirect: 'manual', headers: { Accept: 'application/json' },
+        body: new URLSearchParams({ action: 'save', ...sent })
+      });
+      const data = (response.headers.get('Content-Type') || '').includes('json') ? await response.json().catch(() => null) : null;
+      if (response.ok && data && data.saved_at) {
+        base = data.saved_at;
+        if (notes.value === sent.notes && lyrics.value === sent.lyrics) {
+          dirty = false;
+          forget();
+          say('Saved ' + new Date(base).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+        } else {
+          keep();
+          retry = 1500;
+        }
+      } else if (response.type === 'opaqueredirect' || response.status === 401 || response.status === 403) {
+        say('Not saved: your sign-in ran out.', 'Sign in again');
+        retry = 10000;
+      } else if (data && data.error) {
+        say('Not saved: ' + data.error);
+      } else {
+        say('Not saved. Trying again…');
+        retry = 10000;
+      }
+    } catch {
+      say('Not saved: no connection. Trying again…');
+      retry = 10000;
+    }
+    busy = false;
+    if (retry) soon(retry);
+  }
+  try {
+    const kept = JSON.parse(localStorage.getItem(key) || 'null');
+    if (kept && kept.base === base && (kept.notes !== notes.value || kept.lyrics !== lyrics.value)) {
+      notes.value = kept.notes;
+      lyrics.value = kept.lyrics;
+      dirty = true;
+      say('Put back what you typed here last time. Saving…');
+      soon(0);
+    } else {
+      forget();
+    }
+  } catch {}
+  // Side by side, the cursor starts in the lyrics; on a phone that would scroll past their answers.
+  if (matchMedia('(min-width: 761px)').matches) lyrics.focus({ preventScroll: true });
+  form.addEventListener('input', () => { dirty = true; keep(); say('Edited'); soon(1500); });
+  form.addEventListener('submit', (event) => {
+    if (event.submitter && event.submitter.value === 'save') {
+      event.preventDefault();
+      save();
+    } else {
+      leaving = true;
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      save();
+    }
+  });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && dirty) save(); });
+  addEventListener('beforeunload', (event) => {
+    if ((dirty || busy) && !leaving) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  });
+})();`;
+
+async function writePage(request, env, identity, now, id) {
+  const r = await loadRequest(env.COMMISSIONS_DB, id);
+  if (!r) return problemPage(request, identity, 'There’s no request with that number.', 404);
+  if (r.deleted_at) return problemPage(request, identity, 'That request was deleted for good, so there’s nothing to write from.', 410, id);
+  const nonce = randomHex(16);
+  const memo = r.memo_key ? `<audio controls preload="none" src="/commission/admin/${r.id}/memo" aria-label="Their voice memo"></audio>` : '';
+  const final = r.final_lyrics !== null
+    ? `<span>Final lyrics kept ${escapeHtml(savedWhen(r.final_at, now))} · <a href="/commission/admin/${r.id}#deliver">Deliver →</a></span>` : '';
+  // A textarea drops one newline straight after its tag, so each starts with one of its own.
+  return html(request, layout(`Writing request ${r.id}`, identity, `<form id="desk" method="post" action="?again" data-id="${r.id}" data-saved="${escapeHtml(r.work_saved_at ?? '')}">
+  <div class="desk-bar">
+    <a href="/commission/admin/${r.id}">← Request ${r.id}${r.recipient ? ` for ${escapeHtml(r.recipient)}` : ''}</a>
+    <span id="saved" role="status">${r.work_saved_at ? `Saved ${escapeHtml(savedWhen(r.work_saved_at, now))}` : 'Just for you: nothing here emails them.'}</span>
+    ${final}
+    <span class="grow"></span>
+    <button type="submit" name="action" value="save" class="quiet">Save</button>
+    <button type="submit" name="action" value="final">Final lyrics</button>
+  </div>
+  <div class="desk">
+    <div class="sheet">
+      <label for="notes">What they told me</label>
+      ${memo}
+      <textarea id="notes" name="notes" maxlength="${LIMITS.work}" autocomplete="off">\n${escapeHtml(r.work_notes ?? theirWords(r))}</textarea>
+    </div>
+    <div class="sheet">
+      <label for="lyrics">Working lyrics</label>
+      <textarea id="lyrics" name="lyrics" maxlength="${LIMITS.work}" autocomplete="off">\n${escapeHtml(r.work_lyrics ?? '')}</textarea>
+    </div>
+  </div>
+</form>`, { page: 'write', script: `\n<script nonce="${nonce}">${WRITE_SCRIPT}</script>` }), 200, nonce);
+}
+
+// Save (as he types, or the Save button) and Final lyrics. The script asks for JSON; without
+// it, the page posts and comes back.
+async function saveWriting(request, env, identity, now, id) {
+  const db = env.COMMISSIONS_DB;
+  const wantsJson = request.headers.get('Accept')?.includes('application/json');
+  const refuse = (status, error) => wantsJson
+    ? Response.json({ error }, { status, headers: { 'Cache-Control': 'no-store' } })
+    : problemPage(request, identity, error, status, id);
+  const r = await loadRequest(db, id);
+  if (!r) return refuse(404, 'There’s no request with that number.');
+  if (r.deleted_at) return refuse(410, 'That request was deleted for good.');
+  const { form, status, error } = await readForm(request, WRITE_MAX_BYTES);
+  if (!form) return refuse(status, error);
+  const action = String(form.get('action') ?? '');
+  // Both sides, always: a save missing one would blank it.
+  if (!WRITE_ACTIONS.has(action) || !form.has('notes') || !form.has('lyrics')) return refuse(400, 'That didn’t come through. Reload the page and try again.');
+  const notes = asTyped(form.get('notes'));
+  const lyrics = asTyped(form.get('lyrics'));
+  if (notes.length > LIMITS.work || lyrics.length > LIMITS.work) return refuse(413, `Each side can be up to ${LIMITS.work.toLocaleString('en-US')} characters.`);
+  const final = action === 'final' ? cleanText(lyrics) : null;
+  if (action === 'final' && !final) return refuse(400, 'The working lyrics are empty.');
+  const at = now.toISOString();
+  await db.prepare(`UPDATE requests SET work_notes = ?, work_lyrics = ?, work_saved_at = ?${final ? ', final_lyrics = ?, final_at = ?' : ''}
+    WHERE id = ? AND deleted_at IS NULL`).bind(notes, lyrics, at, ...(final ? [final, at] : []), id).run();
+  if (wantsJson) return Response.json({ ok: true, saved_at: at }, { headers: { 'Cache-Control': 'no-store' } });
+  return back(`/commission/admin/${id}/write`);
 }
 
 // ---- Actions --------------------------------------------------------------------------------
@@ -747,7 +963,7 @@ async function act(request, env, url, ctx, identity, now, id) {
         statements.push(db.prepare(`UPDATE requests SET token = ?, share_token = ?, status = 'cancelled',
             buyer_name = '', buyer_email = '', email_key = '', recipient = '', relationship = '', occasion = '', names = '', story = '',
             leave_out = '', deadline = NULL, title = NULL, lyrics = NULL, memo_key = NULL, audio_key = NULL, video_url = NULL,
-            admin_note = '', cancelled_at = COALESCE(cancelled_at, ?), cancelled_by = COALESCE(cancelled_by, 'jonathan'),
+            admin_note = '', work_notes = NULL, work_lyrics = '', work_saved_at = NULL, final_lyrics = NULL, final_at = NULL, cancelled_at = COALESCE(cancelled_at, ?), cancelled_by = COALESCE(cancelled_by, 'jonathan'),
             archived_at = COALESCE(archived_at, ?), deleted_at = ? WHERE id = ?`).bind(randomHex(16), randomHex(16), at, at, at, r.id),
           db.prepare("UPDATE payments SET note = '' WHERE request_id = ?").bind(r.id));
       } else {
@@ -832,8 +1048,9 @@ export async function handleAdmin(request, env, url, ctx) {
   const response = await admin(request, env, url, ctx);
   // Let a form post follow Access to its sign-in (adminPolicy says why).
   const signIn = signInOrigin(env);
-  if (signIn && response.headers.get('Content-Security-Policy') === adminPolicy()) {
-    response.headers.set('Content-Security-Policy', adminPolicy(signIn));
+  const policy = response.headers.get('Content-Security-Policy');
+  if (signIn && policy?.startsWith("default-src 'none'; style-src") && policy.includes(FORM_ACTION)) {
+    response.headers.set('Content-Security-Policy', policy.replace(FORM_ACTION, `form-action 'self' ${signIn};`));
   }
   return response;
 }
@@ -863,8 +1080,12 @@ async function admin(request, env, url, ctx) {
     if (method === 'POST') return heldAction(request, env, ctx, identity, now);
   } else {
     const email = /^\/commission\/admin\/emails\/([1-9]\d{0,9})$/.exec(path);
+    const write = /^\/commission\/admin\/([1-9]\d{0,9})\/write$/.exec(path);
     const one = /^\/commission\/admin\/([1-9]\d{0,9})(?:\/(memo|audio))?$/.exec(path);
-    if (email) {
+    if (write) {
+      if (read) return writePage(request, env, identity, now, Number(write[1]));
+      if (method === 'POST') return saveWriting(request, env, identity, now, Number(write[1]));
+    } else if (email) {
       if (read) return emailPage(request, env, identity, now, Number(email[1]));
       if (method === 'POST') return sendEmail(request, env, url, ctx, identity, now, Number(email[1]));
     } else if (one?.[2]) {

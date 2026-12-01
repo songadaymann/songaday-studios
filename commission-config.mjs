@@ -42,7 +42,9 @@ export const DELIVER_MAX_BYTES = SONG_MAX_BYTES + 256 * 1024;
 export const LIMITS = {
   name: 100, email: 254, recipient: 200, relationship: 200, occasion: 200,
   names: 1000, storyMin: 20, story: 10000, leave_out: 2000, title: 200, lyrics: 20000,
-  note: 2000, message: 2000, video_url: 500
+  note: 2000, message: 2000, video_url: 500,
+  // Each of the Write page's two documents.
+  work: 50000
 };
 
 // The one "your song is waiting" nudge, this many days after delivery.

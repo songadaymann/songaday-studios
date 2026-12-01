@@ -650,11 +650,19 @@ their own text stays free of those words; the tests allow that one button and no
      or cancels them all with no email.
 3. **Writing.** Jonathan reads the requests in order at `/commission/admin`: every answer in
    full, one card each, with the voice memo playable. The line opens with any deadline due in a
-   week or at risk at its place. "Start writing" is optional; it emails the buyer that their
+   week or at risk at its place. **Write** (`/commission/admin/<id>/write`) is his TextEdit
+   routine in the admin: two documents side by side in 20 px Helvetica (TextEdit's 20 pt), on
+   the left everything they told him, which he deletes from as he uses it, on the right the
+   working lyrics, starting blank. It saves as he types (and on ⌘S), keeps a copy in the
+   browser until each save lands, and if the Access sign-in runs out it says so and links to a
+   sign-in in a new tab, then carries on. **Final lyrics** keeps a copy of the right side,
+   shown on the request page and filled into Deliver's lyrics. Write tells nobody and changes
+   nothing for the buyer; the buyer's pages never read those columns (migration `0006`).
+   "Start writing (emails them)" is optional; it emails the buyer that their
    song is being written, since from then on they can't cancel it from their page (it's
    Jonathan's to cancel). "Find a request" takes a request
-   number (every buyer email's subject ends "(request 57)"), or part of an email, name or
-   recipient, so a reply can be matched to its request.
+   number (the admin's own; buyer emails don't show it), or part of an email, name or
+   recipient, so a reply can be matched to its request by its sender.
 4. **Delivering.** On a request's admin page he uploads the song (MP3, M4A or WAV, up to 30 MB),
    pastes the lyrics, adds a video link if there is one, and clicks Deliver. The buyer gets an
    email; their page now plays the song and shows the lyrics. The email also has a second link,
