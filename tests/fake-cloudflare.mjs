@@ -14,8 +14,9 @@ import worker from '../worker.mjs';
 
 const root = new URL('../', import.meta.url);
 // The commission tables as the live database has them: the first migration and the later ones
-// that change those tables (the store's and the Donate test's tests load their own).
-export const migration = (await Promise.all(['0001_commissions.sql', '0006_writing.sql']
+// that change those tables (the store's and the Donate test's tests load their own), and the
+// newsletter's, which shares the database.
+export const migration = (await Promise.all(['0001_commissions.sql', '0006_writing.sql', '0007_newsletter.sql']
   .map((name) => readFile(new URL(`commission-migrations/${name}`, root), 'utf8')))).join('\n');
 
 // D1's prepare/bind/all/first/run/batch over node:sqlite. A batch is one transaction, like D1's.
@@ -139,7 +140,8 @@ export function builtSite() {
     });
     const pages = {
       '/commission/': await readFile(path.join(out, 'commission/index.html'), 'utf8'),
-      '/commission/song': await readFile(path.join(out, 'commission/song.html'), 'utf8')
+      '/commission/song': await readFile(path.join(out, 'commission/song.html'), 'utf8'),
+      '/newsletter/shell': await readFile(path.join(out, 'newsletter/shell.html'), 'utf8')
     };
     await rm(out, { recursive: true, force: true });
     return pages;

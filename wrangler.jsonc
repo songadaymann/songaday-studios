@@ -58,10 +58,13 @@
       "name": "COMMISSION_LIMIT",
       "namespace_id": "20261023",
       "simple": { "limit": 3, "period": 60 }
-    }
+    },
+    // Newsletter sign-ups (newsletter.mjs), per visitor IP, counted but never stored.
+    {"name": "NEWSLETTER_LIMIT", "namespace_id": "20261201", "simple": {"limit": 3, "period": 60}}
   ],
-  // Cloudflare Email Service, for commission emails. PLACEHOLDER sender: onboard songaday.studio
-  // for Email Sending first (README, "Commissions"). Under `wrangler dev` this is simulated.
+  // Cloudflare Email Service, for commission emails and the newsletter's confirmation emails
+  // (newsletter-email.mjs: same domain and sender, so a second binding would separate nothing).
+  // Issues to the list go through Amazon SES instead. Under `wrangler dev` this is simulated.
   "send_email": [
     {
       "name": "COMMISSION_EMAIL",
@@ -106,7 +109,23 @@
     "PRESS_CSV_URL": "",
     // The Zeffy donation form whose monthly gifts /commission/admin/monthly adds up
     // (monthly-giving.mjs). Empty counts every campaign in the Zeffy account.
-    "ZEFFY_CAMPAIGN_ID": "cd57284e-9612-488a-9dcf-7380cc4dc29c"
+    "ZEFFY_CAMPAIGN_ID": "cd57284e-9612-488a-9dcf-7380cc4dc29c",
+    // songaday.studio/newsletter (newsletter.mjs; README, "Newsletter"). "open" to take sign-ups;
+    // anything else shows "Sign-ups open soon." Confirmations go out through COMMISSION_EMAIL above.
+    "NEWSLETTER_SIGNUPS": "",
+    // Issues are sent through Amazon SES from a subdomain of their own, so the list's reputation
+    // is separate from songaday.studio's. news.songaday.studio was verified in SES (us-east-1)
+    // on 2026-12-02, with DKIM, MAIL FROM bounce.news.songaday.studio and its own DMARC.
+    // Worker secrets: AWS_SES_ACCESS_KEY_ID, AWS_SES_SECRET_ACCESS_KEY (set 2026-12-02), and
+    // NEWSLETTER_POSTAL_ADDRESS (required by law in every issue; a secret only so the town stays
+    // out of this public repo; without it nothing goes to the list and the admin says why).
+    "AWS_SES_REGION": "us-east-1",
+    "NEWSLETTER_FROM_EMAIL": "jonathan@news.songaday.studio",
+    "NEWSLETTER_FROM_NAME": "Jonathan Mann",
+    // The SNS topic SES reports bounces and complaints to (/newsletter/ses-events checks it).
+    "NEWSLETTER_SNS_TOPIC_ARN": "arn:aws:sns:us-east-1:112332573706:songaday-newsletter-ses",
+    // Optional: an SES configuration set to send with. Empty sends without one.
+    "AWS_SES_CONFIGURATION_SET": ""
   },
   "routes": [
     {
