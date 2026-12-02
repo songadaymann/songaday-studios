@@ -233,7 +233,7 @@ test('SNS subscription confirmations verify, and only SNS URLs are visited', asy
 });
 
 test('the certificate parser finds the same public key node:crypto does', () => {
-  for (const name of ['sns-test-cert.pem', 'sns-test-cert-v3.pem']) {
+  for (const name of ['sns-test-cert.crt', 'sns-test-cert-v3.crt']) {
     const pem = fixture(name);
     const expected = new X509Certificate(pem).publicKey.export({ type: 'spki', format: 'der' });
     assert.deepEqual(Buffer.from(spkiFromPem(pem)), expected, name);
