@@ -8,6 +8,8 @@ import { MEDIA_PATH, serveMedia } from './media.mjs';
 import { FILMS_FEED_URL, parseFeed, renderFilms } from './films.mjs';
 import { handleFumble } from './fumble.mjs';
 import { handleCommission, runCommissionDaily } from './commission.mjs';
+import { handleNewsletter } from './newsletter.mjs';
+import { runNewsletterSending } from './newsletter-send.mjs';
 import { SONGS_FEED_URL, latestSong, renderTodaySong, renderTodaySongLink } from './today-song.mjs';
 import { songDate } from './calendar.mjs';
 import { livePress, pressFilters, pressSnapshot, renderPress, renderPressSummary } from './press.mjs';
@@ -47,7 +49,10 @@ const SECTION_REDIRECTS = {
   '/conf-troubadour': '/conference-troubadour/',
   // Songs for a business, by what people call them and by the old site's address.
   '/theme-songs': '/business/',
-  '/themes': '/business/'
+  '/themes': '/business/',
+  // The newsletter (newsletter.mjs), by the other words for it.
+  '/mailing-list': '/newsletter',
+  '/subscribe': '/newsletter'
 };
 
 // Pages that live in a folder: /Films, /now and the like land on /films/, /now/.
@@ -139,11 +144,16 @@ export default {
   },
 
   // Daily (wrangler.jsonc triggers): commission place-in-line emails, the payment reminder,
-  // Jonathan's summary, and any email that didn't go out.
+  // Jonathan's summary, and any email that didn't go out. Every five minutes: store orders and
+  // the newsletter's sending.
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(runStoreOrders(env));
     ctx.waitUntil(cleanupPatrons(env));
     if (!controller.cron || controller.cron === '0 14 * * *') ctx.waitUntil(runCommissionDaily(env, new Date(controller.scheduledTime)));
+    // The newsletter: the next batch of an issue that's going out (newsletter-send.mjs).
+    if (!controller.cron || controller.cron === '*/5 * * * *') {
+      ctx.waitUntil(runNewsletterSending(env).catch((error) => console.log('newsletter run failed', error?.name ?? 'error')));
+    }
   }
 };
 
@@ -216,6 +226,9 @@ async function route(request, env, ctx) {
   }
   const commission = await handleCommission(request, env, url, ctx);
   if (commission) return commission;
+  // songaday.studio/newsletter: signing up, confirming, unsubscribing and past issues (newsletter.mjs).
+  const newsletter = await handleNewsletter(request, env, url, ctx);
+  if (newsletter) return newsletter;
   // The Conference Troubadour page's Book me form (troubadour.mjs) and the business page's
   // request form (business.mjs).
   const booking = await handleTroubadour(request, env, url) ?? await handleBusiness(request, env, url);

@@ -105,6 +105,12 @@ outside the Fridays at The Park app.
   - `commission-migrations/` — the schema of the `songaday-commissions` D1 database
   - `tests/fake-cloudflare.mjs` — fake D1, R2, email and rate-limit bindings and fake Stripe,
     Turnstile and Access for the commission tests
+- The newsletter (songaday.studio/newsletter); see "Newsletter" below:
+  - `newsletter.mjs` — sign-up, confirm, unsubscribe, past issues, and SES's bounce reports
+  - `newsletter-admin.mjs` — writing and sending, at `/commission/admin/newsletter`
+  - `newsletter-send.mjs` — queueing an issue and the */5 cron that sends it
+  - `newsletter-email.mjs` — the issue and confirmation emails; `newsletter-config.mjs` — its numbers
+  - `ses.mjs`, `aws-sigv4.mjs`, `sns.mjs` — Amazon SES, AWS request signing, and SNS message checks
 
 ## Sections
 
@@ -933,6 +939,149 @@ step (the flood hold covers a burst of fakes; a confirm step would cost real buy
 when the email lands in spam). The player streams the master file, and its download button is
 only hidden (`controlslist="nodownload"`), so a determined listener can save it before paying;
 a lower-bitrate preview for unpaid songs is the real fix.
+
+## Newsletter
+
+Built 2026-12-01 and not set up yet: nothing below has been done in AWS or Cloudflare, the
+migration hasn't been applied, and `NEWSLETTER_SIGNUPS` is empty, so `/newsletter` says
+"Sign-ups open soon."
+
+https://songaday.studio/newsletter is Jonathan's own mailing list, so he can email the people who
+want to hear from him without a mailing-list company in between. He owns the list (it's a table
+in the commissions database) and pays only Amazon SES, about $0.10 per 1,000 emails: a list of
+2,000 people emailed twice a month is about $0.40 a month. Everything else (the Worker, D1,
+Turnstile, the confirmation emails) is already paid for or free.
+
+### How it works
+
+- **Signing up** (`newsletter.mjs`). One email field with Turnstile, rate-limited per IP
+  (`NEWSLETTER_LIMIT`, counted, never stored). It's double opt-in: the address is saved as
+  pending and gets a confirmation email through the Email Service binding the commissions
+  already use (`COMMISSION_EMAIL`, from songs@songaday.studio). The link opens a page with a
+  Confirm button; the address is on the list only after the button is pressed, because mail
+  scanners open every link in an email. A link works for 7 days. The form answers the same way
+  whether an address is new, pending, subscribed or bounced, so it can't be used to find out who
+  is on the list, and it sends at most one confirmation email per address every 10 minutes.
+  Across the whole list, at most 300 addresses get a confirmation email in any 24 hours
+  (`NEWSLETTER_CONFIRM_DAILY_MAX`): they share the commission emails' sender and quota, so a
+  flood of fake sign-ups can't stop payment emails going out. Past that, sign-ups are saved but
+  not emailed, and the admin says so.
+- **Unsubscribing.** Every issue has an unsubscribe link in its footer and the `List-Unsubscribe`
+  and `List-Unsubscribe-Post` headers, so Gmail and Apple Mail show their own Unsubscribe button,
+  which works with one press (RFC 8058). Someone who unsubscribes and signs up again has to
+  confirm again. An address keeps its token for good, so the unsubscribe link in every email it
+  was ever sent keeps working.
+- **Writing and sending** (`newsletter-admin.mjs`). In the admin, behind the same Access sign-in:
+  https://songaday.studio/commission/admin/newsletter. **New email** takes a subject and the text:
+  a blank line between paragraphs, `[words](https://...)` for a link, `**words**` for bold, and
+  https addresses become links. Save, look at it as it will arrive, and send a test to yourself
+  (to `COMMISSION_NOTIFY_TO`). **Send to the list** shows a confirm step that names how many
+  people it goes to. Once it starts, it can't be changed or stopped. The admin also shows how
+  many addresses are in each state, has a CSV of the list, and can take an address off by hand
+  (for someone who asks by reply).
+- **Delivery** (`newsletter-send.mjs`). Pressing Send makes one row per subscribed address, and
+  the */5 cron sends 150 of them a run through SES (about 1,800 an hour, at most 10 a second),
+  so 2,000 people take a bit over an hour. Someone who unsubscribes before their turn is
+  skipped. Throttling and SES outages are tried again on later runs, three tries in all; an
+  address SES refuses is marked failed. If SES says the account is paused, the keys are wrong or
+  the configuration set doesn't exist, the run stops, nothing loses a try, and the email's page
+  in the admin says why it's waiting. If every address failed the same way (the SES sandbox
+  refusing a real list, say), fix that, then press **Send again to the ones that failed** on
+  the email's page. Two runs that overlap never send the same email twice.
+  The issue's web page, `/newsletter/<address>`, goes up when sending starts, and the sign-up
+  page lists past issues.
+- **Bounces and complaints** (`sns.mjs`, `/newsletter/ses-events`). SES tells an SNS topic, and
+  the topic posts to the Worker. Each message's signature is checked against SNS's own
+  certificate and the topic must be `NEWSLETTER_SNS_TOPIC_ARN`. A hard bounce makes the address
+  `bounced` and a spam complaint makes it `complained`; neither is ever emailed again, even if
+  it signs up again. Soft bounces (a full mailbox) change nothing. Keeping bounces and
+  complaints low is what keeps SES sending: Amazon reviews an account at a 5% bounce rate or
+  0.1% complaint rate.
+- **Sending from its own subdomain.** Issues come from `news.songaday.studio`, so if the list
+  ever has a bad day with spam filters, mail from songaday.studio itself (commission emails,
+  Jonathan's own) isn't affected.
+
+Where things live: the tables are in `commission-migrations/0007_newsletter.sql`; the numbers
+(batch size, retries, link lifetimes) in `newsletter-config.mjs`; the email renderer, used for
+the email, the preview and the web page, in `newsletter-email.mjs`; the SES client and its
+request signing in `ses.mjs` and `aws-sigv4.mjs`. No IP addresses are stored.
+
+### Config and secrets
+
+| Var (`wrangler.jsonc`) | |
+| --- | --- |
+| `NEWSLETTER_SIGNUPS` | `"open"` takes sign-ups; anything else shows "Sign-ups open soon." |
+| `AWS_SES_REGION` | the SES region, `us-east-1` |
+| `NEWSLETTER_FROM_EMAIL`, `NEWSLETTER_FROM_NAME` | the sender, on the domain verified in SES (PLACEHOLDER `jonathan@news.songaday.studio`) |
+| `NEWSLETTER_SNS_TOPIC_ARN` | the SNS topic for bounces and complaints. Empty means every SNS post is refused. |
+| `AWS_SES_CONFIGURATION_SET` | optional; empty sends without one. If set, the IAM policy (setup step 4) must allow its ARN too, or every send is refused. |
+
+| Secret | |
+| --- | --- |
+| `AWS_SES_ACCESS_KEY_ID`, `AWS_SES_SECRET_ACCESS_KEY` | an IAM user that can only send email from news.songaday.studio |
+| `NEWSLETTER_POSTAL_ADDRESS` | the postal address every issue must carry (CAN-SPAM). A PO box is fine. A secret only so the town stays out of this public repo. Line breaks are kept. Empty means nothing goes to the list, and the admin says why. |
+
+Replies go to `COMMISSION_REPLY_TO` and tests go to `COMMISSION_NOTIFY_TO`, the secrets the
+commissions already have.
+
+### Setup (Jonathan, once, in this order)
+
+1. **AWS account.** Sign up at aws.amazon.com if there isn't one (a card is needed; SES has no
+   monthly fee). Do everything below in **US East (N. Virginia), us-east-1**.
+2. **Verify the sending domain.** SES console, Configuration, Identities, Create identity,
+   Domain: `news.songaday.studio`. Leave Easy DKIM on (RSA 2048) and, under Custom MAIL FROM
+   domain, use `bounce.news.songaday.studio`. SES then lists DNS records. Add every one in
+   Cloudflare DNS for songaday.studio, with the proxy **off** (grey cloud):
+   - the three DKIM CNAMEs (`..._domainkey.news`),
+   - the MAIL FROM MX (`bounce.news` to `feedback-smtp.us-east-1.amazonses.com`, priority 10)
+     and its TXT (`bounce.news`: `v=spf1 include:amazonses.com ~all`),
+   - and DMARC for the subdomain: TXT `_dmarc.news` with `v=DMARC1; p=none;` to start (raise to
+     `p=quarantine` after a few clean sends).
+   Wait until the identity says Verified (minutes to an hour).
+3. **Production access.** A new SES account can only send to verified addresses. SES console,
+   Account dashboard, Request production access: Mail type Marketing, website
+   https://songaday.studio/newsletter, and say it's double opt-in, every email has one-click
+   unsubscribe, and bounces and complaints are removed automatically. Approval usually takes a
+   day. Until then, verify your own address as an identity to test with.
+4. **A sending-only key.** IAM, Users, Create user `songaday-newsletter-ses` (no console access).
+   Add an inline policy that allows only `ses:SendEmail` on
+   `arn:aws:ses:us-east-1:<account id>:identity/news.songaday.studio` (and, while still in the
+   sandbox, on your verified test address's identity too). If you use a configuration set
+   (`AWS_SES_CONFIGURATION_SET`, or a default one attached to the identity), add
+   `arn:aws:ses:us-east-1:<account id>:configuration-set/<its name>` to the policy's resources
+   as well: SES checks `ses:SendEmail` on the configuration set too, and refuses every send
+   without it (AccessDeniedException, which stops the sender). Create an access key ("Application
+   running outside AWS"), then:
+   `npx wrangler secret put AWS_SES_ACCESS_KEY_ID` and
+   `npx wrangler secret put AWS_SES_SECRET_ACCESS_KEY`.
+5. **Bounces and complaints.** SNS console (us-east-1), Create topic, Standard, named
+   `songaday-newsletter-ses`. Copy its ARN into `NEWSLETTER_SNS_TOPIC_ARN` in `wrangler.jsonc`.
+   Then in SES, Identities, news.songaday.studio, Notifications, Edit: Bounce and Complaint
+   feedback to that topic (leave "Include original email headers" off). Deploy (step 7) before
+   the next part: Create subscription on the topic, Protocol HTTPS, endpoint
+   `https://songaday.studio/newsletter/ses-events`. The Worker confirms it by itself; the
+   subscription should say Confirmed within a minute.
+6. **Postal address.** `npx wrangler secret put NEWSLETTER_POSTAL_ADDRESS` (a PO box or a
+   virtual mailbox; not your home). It's a secret, not a var, so the town stays out of this
+   public repo; every issue's footer still shows it, as the law requires. Check `NEWSLETTER_FROM_EMAIL` is the address you want.
+7. **Database and deploy.** `npx wrangler d1 migrations apply songaday-commissions --remote`
+   (adds the three newsletter tables), then deploy as usual. A deploy before this is safe:
+   /newsletter shows no past issues, and the admin's Newsletter page says to apply it.
+8. **Test.** In the admin, Newsletter, New email: write something, Save and send a test to me,
+   and check it arrived, isn't in spam, and that Gmail shows "Unsubscribe" beside the sender.
+   Then sign up at /newsletter with your own address, confirm it, and send a real issue to that
+   list of one.
+9. **Open sign-ups.** Set `NEWSLETTER_SIGNUPS` to `"open"` and deploy.
+10. **Share picture.** `node share-images.mjs newsletter` draws
+    `assets/images/share/newsletter.png`, the card a shared /newsletter link shows; the next
+    deploy carries it with the rest of assets/.
+
+### Left for later
+
+Not built: importing an existing list (everyone on this one confirmed their own address), open
+and click tracking (deliberately: no tracking pixels), scheduling an issue for later, images in
+issues, and stopping an issue once it's started. The */5 cron is the only sender, so a send
+can't go faster than 1,800 an hour without raising `NEWSLETTER_BATCH`.
 
 ## Donations
 

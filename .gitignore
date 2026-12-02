@@ -54,6 +54,7 @@ venv/
 /data/index.html
 /commission/index.html
 /commission/song.html
+/newsletter/shell.html
 /assets
 
 # Local preview config for the Claude desktop app

@@ -193,6 +193,32 @@ test('the story has a page of its own, and the home page keeps the goals and a l
   }
 });
 
+// The Donate test (donate-test.mjs) adds /bar/v1/donate-page.js to every page with a Donate
+// button that isn't a purchase page. A page whose CSP doesn't allow the site's own scripts would
+// block it, and its views and presses would never be counted.
+test('every page the Donate test runs on lets its script load', async () => {
+  const { out, read } = await build();
+  try {
+    const { readdir } = await import('node:fs/promises');
+    const pages = (await readdir(out, { recursive: true })).filter((file) => file.endsWith('.html'));
+    const purchase = /^(?:commission|business|conference-troubadour|store)(?:\/|$)/;
+    let checked = 0;
+    for (const page of pages) {
+      if (purchase.test(page.split(path.sep).join('/'))) continue;
+      const html = await read(page);
+      if (!html.includes('data-donate')) continue;
+      const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html)?.[1];
+      if (!csp) continue;
+      const scripts = /script-src ([^;]*)/.exec(csp)?.[1] ?? /default-src ([^;]*)/.exec(csp)?.[1] ?? '';
+      assert.ok(scripts.split(/\s+/).includes("'self'"), page);
+      checked++;
+    }
+    assert.ok(checked > 0);
+  } finally {
+    await rm(out, { recursive: true, force: true });
+  }
+});
+
 test('every public page has a share picture, and the large card on X', async () => {
   const { out, read } = await build();
   try {
@@ -201,7 +227,7 @@ test('every public page has a share picture, and the large card on X', async () 
       'press/index.html': 'press', 'now/index.html': 'now', 'story/index.html': 'story',
       'patrons/index.html': 'patrons', 'conference-troubadour/index.html': 'conference-troubadour',
       'business/index.html': 'business', 'commission/index.html': 'commission', 'data/index.html': 'data',
-      'store/index.html': 'store', 'store/muscle/index.html': 'muscle',
+      'store/index.html': 'store', 'store/muscle/index.html': 'muscle', 'newsletter/shell.html': 'newsletter',
     };
     for (const [page, name] of Object.entries(pages)) {
       const html = await read(page);

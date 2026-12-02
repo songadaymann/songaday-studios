@@ -410,6 +410,33 @@ await writePage("commission/song.html", documentHtml({
   robots: "noindex",
 }));
 
+// songaday.studio/newsletter: the shell the Worker puts every newsletter page into (sign-up,
+// confirm, unsubscribe and each issue; newsletter.mjs). The commission pages' look and the
+// usual menu and footer. Its one script (newsletter-page.js) holds the sign-up form until
+// Turnstile has its token, and runs by its hash. 'self' is for the Donate test's script, which
+// donate-test.mjs adds to every page with a Donate button that isn't a purchase page. The share
+// tags are the sign-up page's; newsletter.mjs swaps in an issue's own title and address.
+const newsletterJs = await source("newsletter-page.js");
+const newsletterHash = createHash("sha256").update(inlineScript(newsletterJs), "utf8").digest("base64");
+await writePage("newsletter/shell.html", documentHtml({
+  title: "Mailing list · Song A Day Studio",
+  description: "Jonathan Mann’s mailing list: very very very very very very very very occasional emails from the guy who has written a song every day since 2009.",
+  url: "https://songaday.studio/newsletter",
+  share: "newsletter",
+  body: hostedMedia(withChrome(`<div class="labs-page text-page commission-page newsletter-page" id="top">
+  <a class="skip-link" href="#main">Skip to content</a>
+
+{{HEADER}}
+
+  <main id="main" tabindex="-1"><!--newsletter:main--></main>
+
+{{FOOTER}}
+</div>`)),
+  script: newsletterJs,
+  csp: `default-src 'none'; img-src 'self' https: data:; style-src 'unsafe-inline' https:; font-src https: data:; script-src 'self' 'sha256-${newsletterHash}' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self'; form-action 'self'; base-uri 'none'`,
+  extraCss: commissionCss,
+}));
+
 // The data lab (songaday.studio/data/). data-lab/lab.html is a self-contained page with its own
 // title, styles and script, which reads lab.json (data-lab/lab.json, exported by songaday-data's
 // web/export.py). The same file is published on its own for review, so here it only gets a

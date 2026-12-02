@@ -82,6 +82,11 @@ export const SHARE_CARDS = {
     headline: "What I’m doing *now.*",
     alt: "What Jonathan Mann is doing now.",
   },
+  newsletter: {
+    headline: "very very very very very very very very *occasional emails*",
+    line: "mailing list",
+    alt: "Jonathan Mann’s mailing list: very very very very very very very very occasional emails.",
+  },
 };
 // The data lab's card is the one-word-per-year picture from the data share images
 // (output/share-images, number 17), not a drawn card.

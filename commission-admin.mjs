@@ -15,6 +15,7 @@ import {
 } from './commission-core.mjs';
 import { draftText, flushOutbox, linksTheirPage, queueEmail } from './commission-email.mjs';
 import { recordPayment } from './commission-stripe.mjs';
+import { newsletterAdmin } from './newsletter-admin.mjs';
 
 // ---- Access ---------------------------------------------------------------------------------
 
@@ -232,7 +233,8 @@ body.write main { flex: 1; min-height: 0; width: 100%; max-width: none; padding:
 }
 `;
 
-function layout(title, identity, body, { page = '', script = '' } = {}) {
+// Exported for the newsletter's pages (newsletter-admin.mjs), which sit inside this admin.
+export function layout(title, identity, body, { page = '', script = '' } = {}) {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -252,12 +254,12 @@ ${body}
 `;
 }
 
-const html = (request, body, status = 200, nonce = '') => new Response(request.method === 'HEAD' ? null : body, {
+export const html = (request, body, status = 200, nonce = '') => new Response(request.method === 'HEAD' ? null : body, {
   status, headers: nonce ? { ...ADMIN_HEADERS, 'Content-Security-Policy': adminPolicy('', nonce) } : ADMIN_HEADERS
 });
 const forbidden = (text = 'The admin isn’t set up yet, or you’re not signed in.') =>
   new Response(`<!doctype html><meta charset="utf-8"><title>Not allowed</title><p>${escapeHtml(text)}</p>`, { status: 403, headers: ADMIN_HEADERS });
-const back = (location) => new Response(null, { status: 303, headers: { Location: location, 'Cache-Control': 'no-store' } });
+export const back = (location) => new Response(null, { status: 303, headers: { Location: location, 'Cache-Control': 'no-store' } });
 
 function problemPage(request, identity, text, status, id) {
   return html(request, layout('That didn’t work', identity, `<p class="problem" role="alert">${escapeHtml(text)}</p>
@@ -371,6 +373,7 @@ ${TABS.map(([name, label], index) => name === 'held' && !counts[index] && curren
   <a href="/commission/admin/store">Store orders</a>
   <a href="/commission/admin/monthly">Monthly giving</a>
   <a href="/commission/admin/emails"${current === 'emails' ? ' aria-current="page"' : ''}>Emails</a>
+  <a href="/commission/admin/newsletter">Newsletter</a>
 </nav>
 <form class="search" method="get" action="/commission/admin"><label>Find a request <span>A request number, or part of an email, a name, or who it’s for.</span><input type="text" name="q" value="${escapeHtml(q)}" maxlength="254"></label><button type="submit" class="quiet">Find</button></form>`;
 }
@@ -483,7 +486,7 @@ function timeline(request, now) {
 // Every form here posts to an address ending in ?again. A button press that meets Access's
 // sign-in instead of the admin comes back as a plain GET of the form's address, the form itself
 // lost; the marker lets handleAdmin say so (see `again` there).
-const hidden = (name, value) => `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`;
+export const hidden = (name, value) => `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`;
 const button = (action, label, className = '', fields = '') => `<form method="post" action="?again">${hidden('action', action)}${fields}<button type="submit"${className ? ` class="${className}"` : ''}>${label}</button></form>`;
 
 async function detailPage(request, env, url, identity, now, id) {
@@ -1076,11 +1079,16 @@ async function admin(request, env, url, ctx) {
   if (method === 'POST' && request.headers.get('Origin') !== url.origin) return forbidden('That came from somewhere else.');
   // A button press that went to Access's sign-in and came back without its form.
   if (read && url.searchParams.has('again')) {
-    const where = path === '/commission/admin/held' ? '/commission/admin?show=held' : path;
+    // Two forms post to addresses that are only for posting; their pages are elsewhere.
+    const where = { '/commission/admin/held': '/commission/admin?show=held', '/commission/admin/newsletter/unsubscribe': '/commission/admin/newsletter' }[path] ?? path;
     return html(request, layout('That didn’t go through', identity, `<p class="problem" role="alert">Your sign-in had run out, so that didn’t go through. You’re signed in again now.</p>
 <p><a href="${escapeHtml(where)}">Go back and do it again</a></p>`));
   }
 
+  // The newsletter's pages, behind the same two checks.
+  if (path === '/commission/admin/newsletter' || path.startsWith('/commission/admin/newsletter/')) {
+    return newsletterAdmin(request, env, url, ctx, identity, now);
+  }
   if (path === '/commission/admin' || path === '/commission/admin/') {
     if (read) return queuePage(request, env, url, identity, now);
   } else if (path === '/commission/admin/emails') {

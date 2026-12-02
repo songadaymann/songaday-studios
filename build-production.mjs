@@ -28,6 +28,8 @@ await cp('store', 'dist/store', { recursive: true });
 // fills both; commission.mjs).
 await cp('commission/index.html', 'dist/commission/index.html');
 await cp('commission/song.html', 'dist/commission/song.html');
+// songaday.studio/newsletter: the shell its pages go in (the Worker fills it; newsletter.mjs).
+await cp('newsletter/shell.html', 'dist/newsletter/shell.html');
 // The data lab: its built page and the data it reads.
 await cp('data/index.html', 'dist/data/index.html');
 await cp('data-lab/lab.json', 'dist/data/lab.json');
