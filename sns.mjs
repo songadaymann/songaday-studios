@@ -38,8 +38,10 @@ export function clearSnsCertCache() {
   keyCache.clear();
 }
 
+// 'manual', not 'error' (Workers refuses 'error' without a compatibility flag): a redirect
+// comes back as a 3xx and fails the ok check, so nothing is fetched from anywhere else.
 async function defaultFetchCert(url) {
-  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(5000) });
+  const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error(`certificate fetch failed: ${response.status}`);
   return response.text();
 }
@@ -165,7 +167,7 @@ export async function confirmSnsSubscription(message, { fetch: fetchImpl } = {})
   const region = topicRegion(message?.TopicArn);
   if (message?.Type !== 'SubscriptionConfirmation' || !isSnsUrl(message.SubscribeURL, region)) return false;
   try {
-    const response = await (fetchImpl ?? globalThis.fetch)(message.SubscribeURL, { redirect: 'error', signal: AbortSignal.timeout(5000) });
+    const response = await (fetchImpl ?? globalThis.fetch)(message.SubscribeURL, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
     return response.ok;
   } catch {
     return false;
