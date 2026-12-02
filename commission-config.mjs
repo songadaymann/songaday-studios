@@ -44,7 +44,9 @@ export const LIMITS = {
   names: 1000, storyMin: 20, story: 10000, leave_out: 2000, title: 200, lyrics: 20000,
   note: 2000, message: 2000, video_url: 500,
   // Each of the Write page's two documents.
-  work: 50000
+  work: 50000,
+  // The delivery email, as Jonathan writes it in Deliver.
+  delivery_email: 5000
 };
 
 // The one "your song is waiting" nudge, this many days after delivery.

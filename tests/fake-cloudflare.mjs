@@ -305,10 +305,10 @@ export async function makeRequest(env, answers = {}, extra = {}) {
 }
 
 // Delivers a request the way the admin does, on localhost (no Access).
-export async function deliver(env, id, { title = 'Siobhan at Forty', lyrics = 'Line one\nLine two', file = audio.mp3(), email = 'yes', formId } = {}) {
+export async function deliver(env, id, { title = 'Siobhan at Forty', lyrics = 'Line one\nLine two', file = audio.mp3(), email = 'yes', formId, message } = {}) {
   return call(env, `/commission/admin/${id}`, await form({
     action: 'deliver', form_id: formId ?? crypto.randomUUID().replaceAll('-', ''), title, lyrics,
-    song: file ? [file, 'song.mp3', 'audio/mpeg'] : undefined, email_them: email || undefined
+    song: file ? [file, 'song.mp3', 'audio/mpeg'] : undefined, email_them: email || undefined, message
   }, { headers: { Origin: LOCAL } }), null, LOCAL);
 }
 

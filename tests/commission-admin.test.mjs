@@ -698,3 +698,87 @@ test('Write under Access: its policy names the sign-in too, and a save lost to t
   const lost = await (await asAdmin(local, `/commission/admin/${one.id}/write?again`)).text();
   assert.match(lost, new RegExp(`<a href="/commission/admin/${one.id}/write">Go back and do it again</a>`));
 });
+
+// ---- The delivery email, as Jonathan writes it --------------------------------------------------
+
+// The text a textarea on the page starts with, as the browser would read it.
+const boxText = (html, name) => html.match(new RegExp(`<textarea name="${name}"[^>]*>\\n([\\s\\S]*?)</textarea>`))[1]
+  .replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&amp;', '&');
+
+test('Deliver shows the email it will send, and sent unchanged it is the email they always got', async () => {
+  const env = await commissionEnv();
+  const plain = await makeRequest(env);
+  const page = await (await asAdmin(env, `/commission/admin/${plain.id}`)).text();
+  const draft = boxText(page, 'message');
+  assert.equal(draft.split('\n\n')[0], 'Hi Pat,');
+  assert.match(draft, /I finished your song for Siobhan, my sister\. It's called "\[title\]"\.\n\nListen to it and read the lyrics on your page:\n\[Listen to your song\]\n\n/);
+  assert.match(draft, /\n\[Link to share\]\n\nIf something isn't right, reply and tell me\.\n\nJonathan$/);
+  assert.doesNotMatch(draft, /video/);
+
+  // Unchanged, it makes the same email as the template did.
+  await deliver(env, plain.id, { title: 'Forty & Fabulous', message: draft });
+  const other = await makeRequest(env, { email: 'other@example.com' });
+  await deliver(env, other.id, { title: 'Forty & Fabulous' });
+  const [mine, template] = env.COMMISSIONS_DB.rows('outbox', "kind = 'delivered'");
+  const tokens = (row) => env.COMMISSIONS_DB.one('SELECT token, share_token FROM requests WHERE id = ?', row.request_id);
+  const neutral = (row, field) => row[field].replaceAll(tokens(row).token, 'PAGE').replaceAll(tokens(row).share_token, 'SHARE');
+  assert.equal(neutral(mine, 'text'), neutral(template, 'text'));
+  assert.equal(neutral(mine, 'html'), neutral(template, 'html'));
+  assert.equal(mine.subject, 'Your song is ready');
+
+  // Someone who asked for a video sees the sentence about it, to keep or cut.
+  const video = await makeRequest(env, { email: 'video@example.com', video: 'yes' });
+  assert.match(boxText(await (await asAdmin(env, `/commission/admin/${video.id}`)).text(), 'message'), /It's called "\[title\]"\. There's a video too\./);
+  // A delivered song offers the update email.
+  const updatedDraft = boxText(await (await asAdmin(env, `/commission/admin/${plain.id}`)).text(), 'message');
+  assert.equal(updatedDraft, 'Hi Pat,\n\nI made changes to "[title]". The new version is on your page:\n[Your page]\n\nJonathan');
+});
+
+test('the delivery email goes out as he wrote it, buttons and all', async () => {
+  const env = await commissionEnv();
+  const { id, token } = await makeRequest(env);
+  const { share_token: shareToken } = env.COMMISSIONS_DB.one('SELECT share_token FROM requests WHERE id = ?', id);
+  const message = [
+    'Pat!',
+    'Here is "[TITLE]". I loved the soda bread story, and the <beagle>.',
+    'Have a listen:\n  [listen to your song]  ',
+    'Pay what you can, whenever.',
+    'Jonathan'
+  ].join('\n\n');
+  assert.equal((await deliver(env, id, { title: 'Siobhan & Biscuit', message })).status, 303);
+  const [email] = env.COMMISSIONS_DB.rows('outbox', "kind = 'delivered'");
+  const page = `https://songaday.studio/commission/s/${token}`;
+  assert.equal(email.text, `Pat!\n\nHere is "Siobhan & Biscuit". I loved the soda bread story, and the <beagle>.\n\nHave a listen:\n${page}\n\nPay what you can, whenever.\n\nJonathan\n`);
+  assert.match(email.html, /I loved the soda bread story, and the &lt;beagle&gt;\./);
+  assert.ok(email.html.includes(`<a href="${page}" style="`) && email.html.includes('>Listen to your song</a>'));
+  // The share link was taken out, so it isn't there.
+  assert.ok(!email.text.includes(shareToken) && !email.html.includes(shareToken));
+
+  // Updating with his own words, and [Link to share] where he wants it.
+  await deliver(env, id, { title: 'Siobhan & Biscuit (louder)', file: null, message: 'Pat,\n\nI made Biscuit louder in "[title]".\n[Your page]\n\nPass it on with this:\n[Link to share]\n\nJ' });
+  const [updated] = env.COMMISSIONS_DB.rows('outbox', "kind = 'updated'");
+  assert.equal(updated.subject, 'I updated your song');
+  assert.equal(updated.text, `Pat,\n\nI made Biscuit louder in "Siobhan & Biscuit (louder)".\n${page}\n\nPass it on with this:\nhttps://songaday.studio/commission/share/${shareToken}\n\nJ\n`);
+});
+
+test('a delivery email without the button to their page is refused, and nothing is delivered', async () => {
+  const env = await commissionEnv();
+  const { id } = await makeRequest(env);
+  for (const [message, problem] of [
+    ['Hi Pat,\n\nHere it is: [Listen to your song]\n\nJonathan', /Keep \[Listen to your song\] in the email, on a line of its own/],
+    ['Hi Pat,\n\n[Link to share]', /Keep \[Listen to your song\]/],
+    ['   ', /Write the email, or untick Email them\./],
+    [`[Listen to your song]\n\n${'x'.repeat(5000)}`, /Keep the email under 5,000 characters\./]
+  ]) {
+    const response = await deliver(env, id, { message });
+    assert.equal(response.status, 400, message.slice(0, 40));
+    assert.match(await response.text(), problem);
+  }
+  assert.equal(env.COMMISSIONS_DB.one('SELECT status FROM requests WHERE id = ?', id).status, 'requested');
+  assert.equal(env.COMMISSION_FILES.objects.size, 0);
+  assert.equal(env.COMMISSIONS_DB.rows('outbox', "kind = 'delivered'").length, 0);
+  // Not emailing them, the box doesn't matter.
+  assert.equal((await deliver(env, id, { email: '', message: 'anything at all' })).status, 303);
+  assert.equal(env.COMMISSIONS_DB.one('SELECT status FROM requests WHERE id = ?', id).status, 'delivered');
+  assert.equal(env.COMMISSIONS_DB.rows('outbox', "kind IN ('delivered', 'updated')").length, 0);
+});

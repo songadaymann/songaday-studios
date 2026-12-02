@@ -665,7 +665,10 @@ their own text stays free of those words; the tests allow that one button and no
    recipient, so a reply can be matched to its request by its sender.
 4. **Delivering.** On a request's admin page he uploads the song (MP3, M4A or WAV, up to 30 MB),
    pastes the lyrics, adds a video link if there is one, and clicks Deliver. The buyer gets an
-   email; their page now plays the song and shows the lyrics. The email also has a second link,
+   email, which is in a box on the form, starting from the usual wording, for him to change or
+   add to: `[title]` becomes the title, and `[Listen to your song]`, `[Your page]` and `[Link to
+   share]`, each on a line of its own, become the buttons (the one to their page can't be left
+   out). Left as it is, it's the same email as before. Their page now plays the song and shows the lyrics. The email also has a second link,
    `/commission/share/<token>`, for passing on: it plays the song and shows the lyrics, with
    nothing they told Jonathan, no amounts and no buttons (the download once paid). Their own
    page's link stays theirs. "Undo delivery" pulls a song sent to the wrong request.

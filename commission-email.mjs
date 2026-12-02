@@ -37,6 +37,49 @@ const late = (r, d) => lateBy(r, d.position, d.today) ? [
   `At #${d.position} your song is ${aboutDays(daysAway(d.position))} away, after your deadline (${shortDate(r.deadline)}). There's a good chance I can do yours first anyway, but I can't promise. You can keep your place, or cancel for free from your page.`
 ] : [];
 
+// Deliver's message box: the email as plain text, starting from the template's own words
+// (draftText). [title] is the song's title, and a line that is just [Listen to your song], [Your
+// page] or [Link to share] is that button, with the lines above it in its paragraph as its lead.
+// What he writes is what they get, escaped like everything else.
+const BUTTONS = new Map([
+  ['listen to your song', { link: 'page', label: 'Listen to your song' }],
+  ['your page', { link: 'page', label: 'Your page' }],
+  ['link to share', { link: 'share', label: 'Link to share' }]
+]);
+const button = (line) => BUTTONS.get(/^\s*\[([^\]]+)\]\s*$/.exec(line)?.[1].trim().toLowerCase());
+
+function written(r, d) {
+  const parts = [];
+  for (const block of d.message.replace(/\[title\]/gi, () => r.title ?? '').split(/\n{2,}/)) {
+    let lines = [];
+    for (const line of block.split('\n')) {
+      const found = button(line);
+      if (!found) {
+        lines.push(line);
+        continue;
+      }
+      parts.push({ lead: lines.join('\n').trim(), url: d[found.link], label: found.label });
+      lines = [];
+    }
+    const rest = lines.join('\n').trim();
+    if (rest) parts.push(rest);
+  }
+  return parts;
+}
+
+// Whether a message has its button to their page: without it they'd have no way to the song.
+export const linksTheirPage = (message) => message.split('\n').some((line) => button(line)?.link === 'page');
+
+// The text Deliver's message box starts with: the template's email for this request, with
+// [title] where the title goes (it's typed in the same form) and the buttons as lines. The
+// video sentence is in when a video is there or they asked for one; it's his to keep or cut.
+export function draftText(kind, request) {
+  const r = { ...request, title: '[title]', video_url: request.video_url || (request.wants_video ? 'yes' : null) };
+  return TEMPLATES[kind](r, {}).body
+    .map((part) => typeof part === 'string' ? part : [part.lead, `[${part.label}]`].filter(Boolean).join('\n'))
+    .join('\n\n');
+}
+
 // Each template gives a subject and a body: paragraphs (strings), and links ({ lead, url,
 // label }), which the HTML part shows as buttons.
 const TEMPLATES = {
@@ -98,9 +141,10 @@ const TEMPLATES = {
       SIGN
     ]
   }),
+  // Deliver's message box can replace either body with Jonathan's own words (d.message).
   delivered: (r, d) => ({
     subject: 'Your song is ready',
-    body: [
+    body: d.message ? written(r, d) : [
       greeting(r),
       `I finished your song${forWhom(r)}. It's called "${r.title}".${r.video_url ? " There's a video too." : ''}`,
       { lead: 'Listen to it and read the lyrics on your page:', url: d.page, label: 'Listen to your song' },
@@ -113,7 +157,7 @@ const TEMPLATES = {
   }),
   updated: (r, d) => ({
     subject: 'I updated your song',
-    body: [
+    body: d.message ? written(r, d) : [
       greeting(r),
       { lead: `I made changes to "${r.title}". The new version is on your page:`, url: d.page, label: 'Your page' },
       SIGN

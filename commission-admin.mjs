@@ -13,7 +13,7 @@ import {
   IN_LINE, LOCAL_HOSTS, cleanLine, cleanText, daysBetween, deadlineWatch, dollars, later, loadRequest, newYorkDate,
   pageUrl, parseDollars, parseMoney, placeInLine, randomHex, readForm, shareUrl, shortDate, sniffAudio, transitionProblem
 } from './commission-core.mjs';
-import { flushOutbox, queueEmail } from './commission-email.mjs';
+import { draftText, flushOutbox, linksTheirPage, queueEmail } from './commission-email.mjs';
 import { recordPayment } from './commission-stripe.mjs';
 
 // ---- Access ---------------------------------------------------------------------------------
@@ -192,7 +192,7 @@ label span { display: block; font-weight: 400; font-size: 15px; color: #555; }
 input[type=text], input[type=url], input[type=email], textarea, select { display: block; width: 100%; margin-top: 4px; padding: 10px; border: 2px solid #111; border-radius: 0; background: #fff; font: inherit; }
 input[type=file] { display: block; margin-top: 4px; max-width: 100%; font-size: 16px; }
 label.check { display: flex; gap: 10px; align-items: center; font-weight: 400; }
-textarea { min-height: 8em; resize: vertical; }
+textarea { min-height: 8em; resize: vertical; font-weight: 400; }
 audio { display: block; width: 100%; margin: 8px 0; }
 .done { padding: 10px 14px; background: #e6f4e6; border: 2px solid #1d6b1d; }
 .problem { padding: 10px 14px; background: #fde8eb; border: 2px solid #b0102b; }
@@ -518,6 +518,7 @@ ${allowed('undeliver') ? `<details><summary>Undo delivery</summary><p>For a song
   <label>Lyrics${!delivered && r.final_lyrics ? ' <span>The final lyrics from Write.</span>' : ''}<textarea name="lyrics" maxlength="${LIMITS.lyrics}" rows="10">\n${escapeHtml(r.lyrics ?? r.final_lyrics ?? '')}</textarea></label>
   <label>Video link <span>Optional, https only (an unlisted YouTube link, say).</span><input type="url" name="video_url" maxlength="${LIMITS.video_url}" value="${escapeHtml(r.video_url ?? '')}"></label>
   <label class="check"><input type="checkbox" name="email_them" value="yes"${delivered ? '' : ' checked'}> Email them${delivered ? ' that I updated it' : ''}</label>
+  <label>The email <span>Change it or add to it. [title] becomes the title; [Listen to your song], [Your page] and [Link to share], each on a line of its own, become their buttons.</span><textarea name="message" maxlength="${LIMITS.delivery_email}" rows="18">\n${escapeHtml(draftText(delivered ? 'updated' : 'delivered', r))}</textarea></label>
   <button type="submit">${delivered ? 'Save changes' : 'Deliver'}</button>
 </form>` : '';
 
@@ -864,6 +865,14 @@ async function act(request, env, url, ctx, identity, now, id) {
       if (title.length > LIMITS.title) return refuse(`Keep the title under ${LIMITS.title} characters.`);
       if (lyrics.length > LIMITS.lyrics) return refuse(`The lyrics can be up to ${LIMITS.lyrics.toLocaleString('en-US')} characters.`);
       if (videoUrl && (videoUrl.length > LIMITS.video_url || !/^https:\/\/[^\s<>"]+$/.test(videoUrl) || !URL.canParse(videoUrl))) return refuse('The video link must be an https address.');
+      // The email as he wrote it, when it goes out. Without the box (an older page), the template's.
+      const emailing = form.get('email_them') === 'yes';
+      const message = emailing && form.has('message') ? cleanText(form.get('message')) : null;
+      if (message !== null) {
+        if (!message) return refuse('Write the email, or untick Email them.');
+        if (message.length > LIMITS.delivery_email) return refuse(`Keep the email under ${LIMITS.delivery_email.toLocaleString('en-US')} characters.`);
+        if (!linksTheirPage(message)) return refuse(`Keep ${r.status === 'delivered' ? '[Your page]' : '[Listen to your song]'} in the email, on a line of its own: it becomes the button to their page.`);
+      }
       const file = form.get('song');
       const hasFile = file && typeof file === 'object' && file.size > 0;
       if (!hasFile && !r.audio_key) return refuse('Add the song file.');
@@ -879,11 +888,11 @@ async function act(request, env, url, ctx, identity, now, id) {
       const statements = [db.prepare(`UPDATE requests SET status = 'delivered', title = ?, lyrics = ?, audio_key = ?, video_url = ?,
           delivered_at = COALESCE(delivered_at, ?) WHERE id = ? AND status IN ('requested', 'writing', 'delivered')`)
         .bind(title, lyrics, key, videoUrl || null, at, r.id)];
-      if (form.get('email_them') === 'yes') {
+      if (emailing) {
         // Keyed by the form, so a double click sends one email; and only if the song really went
         // out, not when the buyer cancelled in the meantime.
         statements.push(queueEmail(env, first ? 'delivered' : 'updated', updated, {
-          now, onceKey: `deliver:${r.id}:${formId}`, when: "(SELECT status FROM requests WHERE id = ?) = 'delivered'", whenArgs: [r.id]
+          now, message, onceKey: `deliver:${r.id}:${formId}`, when: "(SELECT status FROM requests WHERE id = ?) = 'delivered'", whenArgs: [r.id]
         }));
       }
       const [result] = await db.batch(statements);
