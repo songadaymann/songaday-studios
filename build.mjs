@@ -419,8 +419,8 @@ await writePage("commission/song.html", documentHtml({
 const newsletterJs = await source("newsletter-page.js");
 const newsletterHash = createHash("sha256").update(inlineScript(newsletterJs), "utf8").digest("base64");
 await writePage("newsletter/shell.html", documentHtml({
-  title: "Newsletter · Song A Day Studio",
-  description: "Emails from Jonathan Mann, who has written a song every day since 2009: what he’s making, now and then.",
+  title: "Mailing list · Song A Day Studio",
+  description: "Jonathan Mann’s mailing list: very very very very very very very very occasional emails from the guy who has written a song every day since 2009.",
   url: "https://songaday.studio/newsletter",
   share: "newsletter",
   body: hostedMedia(withChrome(`<div class="labs-page text-page commission-page newsletter-page" id="top">

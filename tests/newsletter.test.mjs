@@ -48,7 +48,7 @@ test('the sign-up page has the form with its Turnstile widget, and says so when 
   assert.match(html, /<meta property="og:image" content="https:\/\/songaday\.studio\/assets\/images\/share\/newsletter\.png">/);
   assert.match(html, /<meta property="og:url" content="https:\/\/songaday\.studio\/newsletter">/);
   assert.match(html, /<script src="https:\/\/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js" async defer><\/script>/);
-  assert.match(html, /<title>Newsletter · Song A Day Studio<\/title>/);
+  assert.match(html, /<title>Mailing list · Song A Day Studio<\/title>/);
   // The built shell, with the site's menu and the commission pages' look.
   assert.match(html, /class="labs-page text-page commission-page newsletter-page"/);
   // 'self' is for the Donate test's script, which the Worker adds to this page.

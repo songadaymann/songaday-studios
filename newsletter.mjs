@@ -141,7 +141,7 @@ export const BARE_NEWSLETTER_SHELL = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Newsletter · Song A Day Studio</title>
+<title>Mailing list · Song A Day Studio</title>
 </head>
 <body>
 <main id="main"><!--newsletter:main--></main>
@@ -294,9 +294,9 @@ export function renderSignupPage({ siteKey, closed = null, note = '', error = ''
 ${issues.map((issue) => `  <li><a href="/newsletter/${escapeHtml(issue.slug)}">${escapeHtml(issue.subject)}</a>${issue.send_started_at ? `, ${escapeHtml(longDate(issue.send_started_at))}` : ''}</li>`).join('\n')}
 </ul>` : '';
   return {
-    title: 'Newsletter',
-    main: `<h1>Get my emails</h1>
-<p class="commission-lead">What I’m making, now and then, from me to you.</p>
+    title: 'Mailing list',
+    main: `<h1>mailing list</h1>
+<p class="commission-lead">very very very very very very very very occasional emails</p>
 ${note ? `<p class="commission-note" role="status">${escapeHtml(note)}</p>\n` : ''}${error ? `<p class="commission-error" role="alert">${escapeHtml(error)}</p>\n` : ''}${form}${past}`
   };
 }
