@@ -133,6 +133,15 @@
       "links": [
         { "label": "X", "url": "https://x.com/OhThankKevin7" }
       ]
+    },
+    {
+      "name": "Fares",
+      "bio": "21 - tech enthusiast - 3rd year med student",
+      "image": "/assets/patrons/fares.jpg",
+      "links": [
+        { "label": "X", "url": "https://x.com/rmxptfl" },
+        { "label": "Website", "url": "https://tlfares.pages.dev" }
+      ]
     }
   ]
 }
