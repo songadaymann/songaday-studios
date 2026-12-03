@@ -18,10 +18,10 @@
 // The most squares in one row (the page at full width; --patrons-across in patrons.css).
 export const PATRONS_PER_ROW = 8;
 
-// How many patrons' faces the home page shows under its goals: one row at full width, two rows
-// of eight on a phone (.patron-faces in profile.css takes its columns from this number, so keep
+// How many patrons' faces the home page shows under its goals: one row at full width, three rows
+// on a phone, six across (.patron-faces in profile.css takes its columns from this number, so keep
 // them in step).
-export const HOME_FACES = 16;
+export const HOME_FACES = 17;
 
 // Long enough for a couple of sentences in a patron's own words; the pop-up grows to fit.
 const BIO_MAX = 240;

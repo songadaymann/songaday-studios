@@ -142,6 +142,15 @@
         { "label": "X", "url": "https://x.com/rmxptfl" },
         { "label": "Website", "url": "https://tlfares.pages.dev" }
       ]
+    },
+    {
+      "name": "Nick Krill",
+      "bio": "Indie producer // mixer // engineer for Gold, Platinum and Grammy winning records. I’m obsessed with listening and love telling stories using sounds.",
+      "image": "/assets/patrons/nick-krill.jpg",
+      "links": [
+        { "label": "Instagram", "url": "https://www.instagram.com/nick_krill/" },
+        { "label": "Website", "url": "https://nickkrill.com" }
+      ]
     }
   ]
 }
