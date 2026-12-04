@@ -10,6 +10,7 @@
 secrets/
 .secrets/
 *oauth*token*.json
+client_secret*.json
 service-account*.json
 
 # Private material (see ASSETS.md "Not included")

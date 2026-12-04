@@ -3,9 +3,13 @@
 // (COMMISSION_EMAIL) when there is one. Without it, or while sending isn't working yet (the
 // domain not verified, the quota used up), the emails wait in the outbox, where the admin
 // shows them, and nothing is lost. wrangler dev simulates the binding and marks them sent.
+// Deliver's two emails go from Jonathan's own Gmail instead, once it's connected
+// (commission-gmail.mjs). Every email about one song shares one subject and replies to the first,
+// so it's one conversation in their mail app (threadSubject, flushOutbox).
 import { escapeHtml } from './fumble-page.mjs';
 import { D1_QUERY_BUDGET, INTAKE_ALARM_PER_DAY, OUTBOX_BATCH, OUTBOX_MAX_ATTEMPTS, PLAN_MONTHS } from './commission-config.mjs';
 import { aboutDays, daysAway, dollars, lateBy, newYorkDate, pageUrl, shareUrl, shortDate, siteOrigin } from './commission-core.mjs';
+import { GMAIL_DOWN, GMAIL_KINDS, gmailAccessToken, gmailReady, sendViaGmail } from './commission-gmail.mjs';
 
 // The form can mail any address, so the only words a buyer typed that reach an email are their
 // first name and who the song is for, and each is left out when it looks like a link or an
@@ -22,6 +26,21 @@ function forWhom(request) {
   const recipient = String(request.recipient ?? '').trim();
   if (!recipient || looksLikeLink(recipient)) return '';
   return ` for ${recipient.length > 60 ? recipient.slice(0, 60).trimEnd() + '…' : recipient}`;
+}
+
+// Every email to a buyer about one song has one subject, so their mail app keeps them in one
+// conversation: the first starts it and the rest reply to it (In-Reply-To, in flushOutbox). It's
+// set when the request comes in (requests.thread_subject) and kept, so editing who the song is
+// for doesn't split it. Who it's for goes in only as the body has it (forWhom: not a link or an
+// address); a held request's names nobody, like its email.
+export function threadSubject(request, { held = false } = {}) {
+  const whom = held ? '' : forWhom(request);
+  return whom ? `Your song${whom}` : 'Your song request';
+}
+
+function buyerSubject(kind, request) {
+  const thread = request.thread_subject || threadSubject(request, { held: kind === 'held' || request.status === 'held' });
+  return request.thread_message_id ? `Re: ${thread}` : thread;
 }
 
 const SIGN = 'Jonathan';
@@ -80,11 +99,11 @@ export function draftText(kind, request) {
     .join('\n\n');
 }
 
-// Each template gives a subject and a body: paragraphs (strings), and links ({ lead, url,
-// label }), which the HTML part shows as buttons.
+// Each template gives a body: paragraphs (strings), and links ({ lead, url, label }), which the
+// HTML part shows as buttons. Jonathan's own two give a subject too; a buyer's subject is their
+// song's conversation (buyerSubject).
 const TEMPLATES = {
   received: (r, d) => ({
-    subject: `Got it. You're #${d.position} in line`,
     body: [
       greeting(r),
       `Thanks for asking me to write a song${forWhom(r)}. You're #${d.position} in line.`,
@@ -99,7 +118,6 @@ const TEMPLATES = {
   }),
   // Jonathan put a cancelled request back (the admin's Put back in line).
   restored: (r, d) => ({
-    subject: `You're back in line: #${d.position}`,
     body: [
       greeting(r),
       `I've put your request for a song${forWhom(r)} back in line, in its old place. You're #${d.position}.`,
@@ -111,7 +129,6 @@ const TEMPLATES = {
   // Held past the day's alarm (createRequest): it might be a flood of fakes sent to strangers'
   // addresses, so it repeats nothing anyone typed, not even a name.
   held: (r, d) => ({
-    subject: 'Got your song request',
     body: [
       'Hi,',
       "Thanks for asking me to write a song. I've had a lot more requests than usual today, so I'm reading each new one before it goes in line. I'll email you your place in line within a day or two.",
@@ -121,7 +138,6 @@ const TEMPLATES = {
     ]
   }),
   moved: (r, d) => ({
-    subject: `You're now #${d.position} in line`,
     body: [
       greeting(r),
       `Your song${forWhom(r)} is now #${d.position} in line (it was #${d.was}).`,
@@ -132,7 +148,6 @@ const TEMPLATES = {
   }),
   // When Jonathan starts writing, the buyer's Cancel goes away, so they hear it then.
   writing: (r, d) => ({
-    subject: "I've started writing your song",
     body: [
       greeting(r),
       `I've started writing your song${forWhom(r)}. I'll email you as soon as it's ready.`,
@@ -143,7 +158,6 @@ const TEMPLATES = {
   }),
   // Deliver's message box can replace either body with Jonathan's own words (d.message).
   delivered: (r, d) => ({
-    subject: 'Your song is ready',
     body: d.message ? written(r, d) : [
       greeting(r),
       `I finished your song${forWhom(r)}. It's called "${r.title}".${r.video_url ? " There's a video too." : ''}`,
@@ -156,7 +170,6 @@ const TEMPLATES = {
     ]
   }),
   updated: (r, d) => ({
-    subject: 'I updated your song',
     body: d.message ? written(r, d) : [
       greeting(r),
       { lead: `I made changes to "${r.title}". The new version is on your page:`, url: d.page, label: 'Your page' },
@@ -164,7 +177,6 @@ const TEMPLATES = {
     ]
   }),
   paid: (r, d) => ({
-    subject: 'Thank you. Your song is ready to download',
     body: [
       greeting(r),
       {
@@ -180,7 +192,6 @@ const TEMPLATES = {
     ]
   }),
   'plan-finished': (r, d) => ({
-    subject: 'That was your last payment',
     body: [
       greeting(r),
       `That was the last of your ${d.months} payments for "${r.title}". Nothing more will be charged. Thank you.`,
@@ -188,7 +199,6 @@ const TEMPLATES = {
     ]
   }),
   'plan-stopped': (r, d) => ({
-    subject: 'Your monthly payments are stopped',
     body: [
       greeting(r),
       `Your monthly payments for "${r.title}" are stopped, from your page: ${d.paid} of ${d.months} went through. Nothing more will be charged. The song is still yours, and the download stays unlocked.`,
@@ -197,11 +207,9 @@ const TEMPLATES = {
     ]
   }),
   'extra-thanks': (r, d) => ({
-    subject: 'Thank you for the extra',
     body: [greeting(r), `I got your extra ${dollars(d.amount)} for "${r.title}". Thank you. It means a lot.`, SIGN]
   }),
   reminder: (r, d) => ({
-    subject: 'Your song is waiting for you',
     body: [
       greeting(r),
       { lead: `Just a reminder that "${r.title}" is ready on your page:`, url: d.page, label: 'Your page' },
@@ -211,7 +219,6 @@ const TEMPLATES = {
     ]
   }),
   cancelled: (r, d) => ({
-    subject: 'Your song request is cancelled',
     body: d.by === 'buyer'
       ? [greeting(r), `You cancelled your request for a song${forWhom(r)}. If that was a mistake, just reply and I'll put it back, in the same place in line.`, SIGN]
       : [greeting(r), `I've cancelled your request for a song${forWhom(r)}.`, ...(d.message ? [d.message] : []), 'If you have questions, just reply.', SIGN]
@@ -237,11 +244,13 @@ export const EMAIL_KINDS = Object.keys(TEMPLATES);
 const BUTTON = 'display:inline-block;padding:12px 18px;background:#e6203f;color:#ffffff;font-weight:700;text-decoration:none';
 
 // { subject, text, html } for one email. Every value in the HTML part is escaped, the title
-// Jonathan typed included. Subjects carry nothing a buyer typed, and no request number either
-// (taken out 2026-12-01: how many requests there have been isn't theirs to know, and some
-// were tests). A reply comes from the buyer's address, which the admin's search finds.
+// Jonathan typed included. Subjects carry no request number (taken out 2026-12-01: how many
+// requests there have been isn't theirs to know, and some were tests), and nothing else a buyer
+// typed but who the song is for. A reply comes from the buyer's address, which the admin's
+// search finds.
 export function renderEmail(kind, request, data) {
-  const { subject, body } = TEMPLATES[kind](request ?? {}, data);
+  const { subject: own, body } = TEMPLATES[kind](request ?? {}, data);
+  const subject = TO_JONATHAN.has(kind) ? own : buyerSubject(kind, request ?? {});
   const text = body.map((part) => typeof part === 'string' ? part : [part.lead, part.url].filter(Boolean).join('\n')).join('\n\n') + '\n';
   const paragraph = (value) => `<p style="margin:0 0 16px">${escapeHtml(value).replaceAll('\n', '<br>')}</p>`;
   const html = `<!doctype html><html><body style="margin:0;padding:24px;font:16px/1.5 -apple-system,'Helvetica Neue',Arial,sans-serif;color:#111111;background:#ffffff">
@@ -284,7 +293,7 @@ export function queueEmail(env, kind, request, data = {}) {
 const TO_JONATHAN = new Set(['summary', 'alarm']);
 
 // Sending again can't help these.
-const PERMANENT = new Set(['E_RECIPIENT_SUPPRESSED', 'E_RECIPIENT_NOT_ALLOWED', 'E_VALIDATION_ERROR', 'E_FIELD_MISSING']);
+const PERMANENT = new Set(['E_RECIPIENT_SUPPRESSED', 'E_RECIPIENT_NOT_ALLOWED', 'E_VALIDATION_ERROR', 'E_FIELD_MISSING', 'E_GMAIL_BAD_MESSAGE']);
 // Sending itself isn't working: the domain isn't verified or onboarded yet, or the account is
 // paused. No email is at fault, so the run stops and every email waits for the fix, rather
 // than each one failing for good after five tries.
@@ -315,8 +324,12 @@ function outOfDate(kind, request) {
 
 // Sends unsent emails: one request's (after an action), some ids (the admin's Send now), or the
 // rest (the daily cron), transactional mail before place-in-line updates, oldest first. Each
-// email costs up to three D1 queries, and an invocation gets about 1,000 (D1's limit on Workers
+// email costs up to four D1 queries, and an invocation gets about 1,000 (D1's limit on Workers
 // Paid), so the run stops when `budget` would run out; the rest go next time.
+//
+// A buyer's email after their first goes as a reply to it (In-Reply-To and References: their
+// first email's Message-ID), and the first one's Message-ID is kept on the request when it goes.
+// Deliver's and Update's go from Jonathan's Gmail once it's connected (commission-gmail.mjs).
 export async function flushOutbox(env, { requestId = null, ids = null, kind = null, now = new Date(), limit = OUTBOX_BATCH, budget = D1_QUERY_BUDGET } = {}) {
   const db = env.COMMISSIONS_DB;
   const result = { sent: 0, failed: 0, deleted: 0, stopped: false };
@@ -336,18 +349,24 @@ export async function flushOutbox(env, { requestId = null, ids = null, kind = nu
   // One clock for the whole run (the cron passes its scheduled time), so claims compare fairly.
   const at = now.toISOString();
   let outage = 0;
+  const gmail = gmailReady(env);
+  let gmailToken = null;   // fetched once, at the first email that needs it
+  let gmailDown = null;    // the code, once Gmail as a whole has failed this run
   for (const row of results) {
-    if (queries + 3 > budget) {
+    if (queries + 4 > budget) {
       result.stopped = true;
       break;
     }
+    const viaGmail = gmail && GMAIL_KINDS.has(row.kind);
+    if (viaGmail && gmailDown) continue;
     const claim = await db.prepare(`UPDATE outbox SET claimed_at = ? WHERE id = ? AND sent_at IS NULL
       AND failed_at IS NULL AND (claimed_at IS NULL OR claimed_at < ?)`).bind(at, row.id, lapsed).run();
     queries++;
     if (claim.meta.changes !== 1) continue;
 
+    let request = null;
     if (row.request_id !== null) {
-      const request = await db.prepare('SELECT status, quiet, paid_at FROM requests WHERE id = ?').bind(row.request_id).first();
+      request = await db.prepare('SELECT status, quiet, paid_at, thread_message_id FROM requests WHERE id = ?').bind(row.request_id).first();
       queries++;
       if (outOfDate(row.kind, request)) {
         await db.prepare('DELETE FROM outbox WHERE id = ?').bind(row.id).run();
@@ -356,32 +375,52 @@ export async function flushOutbox(env, { requestId = null, ids = null, kind = nu
         continue;
       }
     }
+    const inReplyTo = request?.thread_message_id ?? null;
 
     try {
-      const sent = await env.COMMISSION_EMAIL.send({
-        to: row.to_email,
-        from: { email: env.COMMISSION_FROM_EMAIL, name: env.COMMISSION_FROM_NAME || 'Jonathan Mann' },
-        ...(env.COMMISSION_REPLY_TO ? { replyTo: env.COMMISSION_REPLY_TO } : {}),
-        subject: row.subject,
-        text: row.text,
-        html: row.html,
-        // Email Service takes only https unsubscribe links, so local (http) ones are left off.
-        ...(row.unsubscribe_url?.startsWith('https://') ? {
-          headers: { 'List-Unsubscribe': `<${row.unsubscribe_url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' }
-        } : {})
-      });
-      await db.prepare('UPDATE outbox SET sent_at = ?, message_id = ? WHERE id = ?')
-        .bind(at, sent?.messageId ?? null, row.id).run();
+      let sent;
+      if (viaGmail) {
+        gmailToken ??= await gmailAccessToken(env);
+        sent = await sendViaGmail(env, gmailToken, { to: row.to_email, subject: row.subject, text: row.text, html: row.html, inReplyTo });
+      } else {
+        const headers = {
+          ...(inReplyTo ? { 'In-Reply-To': inReplyTo, References: inReplyTo } : {}),
+          // Email Service takes only https unsubscribe links, so local (http) ones are left off.
+          ...(row.unsubscribe_url?.startsWith('https://') ? {
+            'List-Unsubscribe': `<${row.unsubscribe_url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click'
+          } : {})
+        };
+        sent = await env.COMMISSION_EMAIL.send({
+          to: row.to_email,
+          from: { email: env.COMMISSION_FROM_EMAIL, name: env.COMMISSION_FROM_NAME || 'Jonathan Mann' },
+          ...(env.COMMISSION_REPLY_TO ? { replyTo: env.COMMISSION_REPLY_TO } : {}),
+          subject: row.subject,
+          text: row.text,
+          html: row.html,
+          ...(Object.keys(headers).length ? { headers } : {})
+        });
+      }
+      const messageId = sent?.messageId ?? null;
+      await db.prepare('UPDATE outbox SET sent_at = ?, message_id = ? WHERE id = ?').bind(at, messageId, row.id).run();
       queries++;
+      // The first of theirs to go starts the conversation. Gmail's ids aren't Message-IDs.
+      if (request && !inReplyTo && messageId?.startsWith('<')) {
+        await db.prepare('UPDATE requests SET thread_message_id = ? WHERE id = ? AND thread_message_id IS NULL').bind(messageId, row.request_id).run();
+        queries++;
+      }
       result.sent++;
-      outage = 0;
+      if (!viaGmail) outage = 0;
     } catch (error) {
       // Only the code is kept, never the message: it can quote the address or the body.
       const code = typeof error?.code === 'string' ? error.code.slice(0, 64) : 'unknown';
       console.log('commission email', row.kind, row.id, code);
       queries++;
-      if (STOP.has(code)) {
+      if (STOP.has(code) || GMAIL_DOWN.has(code)) {
         await db.prepare('UPDATE outbox SET claimed_at = NULL, last_error = ? WHERE id = ?').bind(code, row.id).run();
+        if (GMAIL_DOWN.has(code)) {
+          gmailDown = code;
+          continue;
+        }
         result.stopped = true;
         break;
       }
@@ -390,6 +429,7 @@ export async function flushOutbox(env, { requestId = null, ids = null, kind = nu
       await db.prepare(`UPDATE outbox SET attempts = ?, last_error = ?, claimed_at = NULL, failed_at = ? WHERE id = ?`)
         .bind(attempts, code, failed ? at : null, row.id).run();
       if (failed) result.failed++;
+      if (viaGmail) continue;
       outage = code === 'E_INTERNAL_SERVER_ERROR' ? outage + 1 : 0;
       if (outage >= OUTAGE_AFTER) {
         result.stopped = true;

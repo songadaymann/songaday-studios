@@ -24,6 +24,8 @@ async function line(n, env) {
   return { env, made };
 }
 
+// A place-in-line email, by what it says: every email about one song has the same subject.
+const MOVED = /is now #\d+ in line/;
 const moved = (db, where = '1') => db.rows('outbox', `kind = 'moved' AND ${where}`).map((row) => ({ id: row.request_id, position: row.position, text: row.text }));
 const admin = async (env, id, fields) => call(env, `/commission/admin/${id}`, urlencoded({ form_id: crypto.randomUUID().replaceAll('-', ''), ...fields }, { Origin: LOCAL }), null, LOCAL);
 
@@ -37,7 +39,7 @@ test('the morning after two songs are delivered, everyone behind them hears thei
   assert.match(rows[0].text, /Your song for Siobhan, my sister is now #1 in line \(it was #3\)\./);
   assert.match(rows[2].text, /now #3 in line \(it was #5\)/);
   const email = env.COMMISSIONS_DB.one("SELECT * FROM outbox WHERE kind = 'moved' AND request_id = 3");
-  assert.equal(email.subject, "You're now #1 in line");
+  assert.equal(email.subject, 'Your song for Siobhan, my sister', 'one subject for every email about the song');
   assert.equal(email.once_key, 'moved:3:2026-11-03');
   assert.equal(email.unsubscribe_url, `https://songaday.studio/commission/s/${made[2].token}/quiet`);
   assert.match(email.text, /To stop these updates, turn them off on your page\./);
@@ -48,12 +50,12 @@ test('a second run the same day sends nothing, nor do two runs at once, nor a da
   env.COMMISSION_EMAIL = fakeEmail();
   await deliver(env, made[0].id);
   await runCommissionDaily(env, DAY1);
-  const sentAfterFirst = env.COMMISSION_EMAIL.sent.filter((message) => /now #/.test(message.subject)).length;
+  const sentAfterFirst = env.COMMISSION_EMAIL.sent.filter((message) => MOVED.test(message.text)).length;
   assert.equal(sentAfterFirst, 3);
   await runCommissionDaily(env, new Date('2026-11-03T20:00:00Z'));
   await runCommissionDaily(env, DAY2);
   assert.equal(moved(env.COMMISSIONS_DB).length, 3);
-  assert.equal(env.COMMISSION_EMAIL.sent.filter((message) => /now #/.test(message.subject)).length, 3);
+  assert.equal(env.COMMISSION_EMAIL.sent.filter((message) => MOVED.test(message.text)).length, 3);
 
   const together = await line(4);
   together.env.COMMISSION_EMAIL = fakeEmail();
@@ -62,7 +64,7 @@ test('a second run the same day sends nothing, nor do two runs at once, nor a da
   await deliver(together.env, together.made[0].id);
   await Promise.all([runCommissionDaily(together.env, DAY1), runCommissionDaily(together.env, DAY1)]);
   assert.equal(moved(together.env.COMMISSIONS_DB).length, 3);
-  assert.equal(together.env.COMMISSION_EMAIL.sent.filter((message) => /now #/.test(message.subject)).length, 3);
+  assert.equal(together.env.COMMISSION_EMAIL.sent.filter((message) => MOVED.test(message.text)).length, 3);
   assert.equal(together.env.COMMISSION_EMAIL.sent.filter((message) => message.subject.startsWith('Commissions:')).length, 1);
 });
 
@@ -89,7 +91,7 @@ test('a request made this morning gets no moved email today', async () => {
 test('a moved email that couldn’t go out is dropped, and the next one says what they last really heard', async () => {
   const { env, made } = await line(3);
   env.COMMISSION_EMAIL = fakeEmail();
-  env.COMMISSION_EMAIL.fail = (message) => /now #/.test(message.subject) ? 'E_DAILY_LIMIT_EXCEEDED' : null;
+  env.COMMISSION_EMAIL.fail = (message) => MOVED.test(message.text) ? 'E_DAILY_LIMIT_EXCEEDED' : null;
   await deliver(env, made[0].id);
   await runCommissionDaily(env, DAY1);
   const stuck = env.COMMISSIONS_DB.rows('outbox', "kind = 'moved'");
@@ -119,7 +121,7 @@ test('putting a request back in line, or undoing a delivery, moves people back w
   await admin(env, made[1].id, { action: 'restore' });
   const restored = env.COMMISSIONS_DB.one("SELECT * FROM outbox WHERE kind = 'restored' AND request_id = 2");
   assert.equal(restored.position, 2);
-  assert.equal(restored.subject, "You're back in line: #2");
+  assert.match(restored.subject, /^(Re: )?Your song for Siobhan, my sister$/);
   assert.match(restored.text, /I've put your request for a song for Siobhan, my sister back in line, in its old place\. You're #2\./);
   assert.equal(env.COMMISSIONS_DB.one('SELECT status FROM requests WHERE id = 2').status, 'requested');
   await runCommissionDaily(env, DAY2);
@@ -152,7 +154,7 @@ test('one payment reminder, a week after delivery, only when unpaid and not arch
   await runCommissionDaily(env, DAY2);
   const reminders = env.COMMISSIONS_DB.rows('outbox', "kind = 'reminder'");
   assert.deepEqual(reminders.map((row) => row.request_id), [1]);
-  assert.equal(reminders[0].subject, 'Your song is waiting for you');
+  assert.match(reminders[0].subject, /^(Re: )?Your song for Siobhan, my sister$/);
   assert.match(reminders[0].text, /"Siobhan at Forty" is ready on your page/);
   assert.ok(env.COMMISSIONS_DB.one('SELECT reminded_at FROM requests WHERE id = 1').reminded_at);
 });
@@ -226,16 +228,16 @@ test('with the binding, emails go out from Jonathan, and only place-in-line ones
     assert.equal(message.replyTo, 'jonathan@songaday.studio');
     assert.ok(message.text && message.html);
     const unsubscribe = message.headers?.['List-Unsubscribe'];
-    if (/now #/.test(message.subject)) {
+    if (MOVED.test(message.text)) {
       assert.match(unsubscribe, /^<https:\/\/songaday\.studio\/commission\/s\/[0-9a-f]{32}\/quiet>$/);
       assert.equal(message.headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
     } else {
-      assert.equal(message.headers, undefined, message.subject);
+      assert.equal(unsubscribe, undefined, message.subject);
     }
   }
   for (const row of env.COMMISSIONS_DB.rows('outbox', "kind != 'received'")) {
     assert.ok(row.sent_at, row.kind);
-    assert.match(row.message_id, /^msg-\d+$/);
+    assert.match(row.message_id, /^<msg-\d+@songaday\.studio>$/);
   }
 });
 
@@ -360,11 +362,11 @@ test('emails that went out of date before sending are dropped', async () => {
   await call(env, `/commission/s/${late.token}`, urlencoded({ action: 'cancel' }));
   env.COMMISSION_EMAIL = fakeEmail();
   await flushOutbox(env, { now: DAY1 });
-  const subjects = env.COMMISSION_EMAIL.sent.map((message) => `${message.to} ${message.subject}`);
-  assert.ok(!subjects.some((line) => line.includes('Your song is waiting')), subjects.join(' | '));
-  assert.ok(!subjects.some((line) => line.startsWith('buyer2@') && line.includes('Your song is ready')), subjects.join(' | '));
-  assert.ok(!subjects.some((line) => line.startsWith('late@') && line.includes('in line')), subjects.join(' | '));
-  assert.ok(subjects.some((line) => line.startsWith('late@') && line.includes('cancelled')), subjects.join(' | '));
+  const sent = env.COMMISSION_EMAIL.sent.map((message) => `${message.to} ${message.text}`);
+  assert.ok(!sent.some((line) => line.includes('Just a reminder')), sent.join(' | '));
+  assert.ok(!sent.some((line) => line.startsWith('buyer2@') && line.includes('I finished your song')), sent.join(' | '));
+  assert.ok(!sent.some((line) => line.startsWith('late@') && /You're #\d+ in line/.test(line)), sent.join(' | '));
+  assert.ok(sent.some((line) => line.startsWith('late@') && line.includes('You cancelled your request')), sent.join(' | '));
 });
 
 test('a song redelivered after Undo delivery gets its own reminder', async () => {
@@ -415,9 +417,9 @@ test('transactional email goes before place-in-line email, and a stale place-in-
   await deliver(env, made[1].id);
   env.COMMISSION_EMAIL = fakeEmail();
   await flushOutbox(env, { now: DAY1 });
-  const subjects = env.COMMISSION_EMAIL.sent.map((message) => message.subject);
-  const firstMoved = subjects.findIndex((subject) => /now #/.test(subject));
-  assert.ok(firstMoved > subjects.findLastIndex((subject) => subject.startsWith('Your song is ready')), subjects.join(' | '));
+  const texts = env.COMMISSION_EMAIL.sent.map((message) => message.text);
+  const firstMoved = texts.findIndex((text) => MOVED.test(text));
+  assert.ok(firstMoved > texts.findLastIndex((text) => text.includes('I finished your song')), texts.join(' | '));
   assert.deepEqual(env.COMMISSIONS_DB.rows('outbox', "kind = 'moved'").map((row) => row.request_id), [3]);
 });
 

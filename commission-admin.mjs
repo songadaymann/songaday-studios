@@ -13,7 +13,8 @@ import {
   IN_LINE, LOCAL_HOSTS, cleanLine, cleanText, daysBetween, deadlineWatch, dollars, later, loadRequest, newYorkDate,
   pageUrl, parseDollars, parseMoney, placeInLine, randomHex, readForm, shareUrl, shortDate, sniffAudio, transitionProblem
 } from './commission-core.mjs';
-import { draftText, flushOutbox, linksTheirPage, queueEmail } from './commission-email.mjs';
+import { draftText, emailParts, flushOutbox, linksTheirPage, queueEmail } from './commission-email.mjs';
+import { GMAIL_KINDS, gmailReady } from './commission-gmail.mjs';
 import { recordPayment } from './commission-stripe.mjs';
 import { newsletterAdmin } from './newsletter-admin.mjs';
 
@@ -521,7 +522,7 @@ ${allowed('undeliver') ? `<details><summary>Undo delivery</summary><p>For a song
   <label>Lyrics${!delivered && r.final_lyrics ? ' <span>The final lyrics from Write.</span>' : ''}<textarea name="lyrics" maxlength="${LIMITS.lyrics}" rows="10">\n${escapeHtml(r.lyrics ?? r.final_lyrics ?? '')}</textarea></label>
   <label>Video link <span>Optional, https only (an unlisted YouTube link, say).</span><input type="url" name="video_url" maxlength="${LIMITS.video_url}" value="${escapeHtml(r.video_url ?? '')}"></label>
   <label class="check"><input type="checkbox" name="email_them" value="yes"${delivered ? '' : ' checked'}> Email them${delivered ? ' that I updated it' : ''}</label>
-  <label>The email <span>Change it or add to it. [title] becomes the title; [Listen to your song], [Your page] and [Link to share], each on a line of its own, become their buttons.</span><textarea name="message" maxlength="${LIMITS.delivery_email}" rows="18">\n${escapeHtml(draftText(delivered ? 'updated' : 'delivered', r))}</textarea></label>
+  <label>The email <span>${escapeHtml(sentAs(env, delivered ? 'updated' : 'delivered', r))} Change it or add to it. [title] becomes the title; [Listen to your song], [Your page] and [Link to share], each on a line of its own, become their buttons.</span><textarea name="message" maxlength="${LIMITS.delivery_email}" rows="18">\n${escapeHtml(draftText(delivered ? 'updated' : 'delivered', r))}</textarea></label>
   <button type="submit">${delivered ? 'Save changes' : 'Deliver'}</button>
 </form>` : '';
 
@@ -598,10 +599,27 @@ ${forget}
 ${emailRows ? `<div class="table"><table><thead><tr><th>Kind</th><th>Subject</th><th>Status</th><th></th><th></th></tr></thead><tbody>${emailRows}</tbody></table></div>` : '<p>None yet.</p>'}`));
 }
 
+// Where Deliver's email goes from, and its subject: "Subject: Re: Your song for Minnie, from your
+// Gmail, in the conversation their first email started."
+function sentAs(env, kind, r) {
+  const { subject } = emailParts(env, kind, r);
+  const from = gmailReady(env) && GMAIL_KINDS.has(kind) ? 'from your Gmail' : `from ${env.COMMISSION_FROM_EMAIL || 'songs@songaday.studio'}`;
+  return `Subject: “${subject}”, ${from}${r.thread_message_id ? ', in the conversation their first email started' : ''}.`;
+}
+
+// What an error code means, when it's one he can do something about.
+const WHY = {
+  E_GMAIL_SIGN_IN: 'Gmail needs connecting again: run node connect-gmail.mjs',
+  E_GMAIL_NOT_ALLOWED: 'Gmail refused it; if it lasts, run node connect-gmail.mjs',
+  E_GMAIL_RATE_LIMIT: 'Gmail says to slow down; it tries again later'
+};
+const why = (code) => escapeHtml(WHY[code] ?? code ?? '');
+
 function emailStatus(email, now) {
   if (email.sent_at) return `sent ${escapeHtml(shortDate(email.sent_at, now))}`;
-  if (email.failed_at) return `<strong>failed</strong> (${escapeHtml(email.last_error ?? '')})`;
-  return `<strong>waiting</strong>${email.attempts ? ` (${email.attempts} tries, ${escapeHtml(email.last_error ?? '')})` : ''}`;
+  if (email.failed_at) return `<strong>failed</strong> (${why(email.last_error)})`;
+  if (email.attempts) return `<strong>waiting</strong> (${email.attempts} tries, ${why(email.last_error)})`;
+  return `<strong>waiting</strong>${email.last_error ? ` (${why(email.last_error)})` : ''}`;
 }
 
 async function emailsPage(request, env, url, identity, now) {
@@ -975,7 +993,7 @@ async function act(request, env, url, ctx, identity, now, id) {
         statements.push(db.prepare(`UPDATE requests SET token = ?, share_token = ?, status = 'cancelled',
             buyer_name = '', buyer_email = '', email_key = '', recipient = '', relationship = '', occasion = '', names = '', story = '',
             leave_out = '', deadline = NULL, title = NULL, lyrics = NULL, memo_key = NULL, audio_key = NULL, video_url = NULL,
-            admin_note = '', work_notes = NULL, work_lyrics = '', work_saved_at = NULL, final_lyrics = NULL, final_at = NULL, cancelled_at = COALESCE(cancelled_at, ?), cancelled_by = COALESCE(cancelled_by, 'jonathan'),
+            admin_note = '', work_notes = NULL, work_lyrics = '', work_saved_at = NULL, final_lyrics = NULL, final_at = NULL, thread_subject = NULL, thread_message_id = NULL, cancelled_at = COALESCE(cancelled_at, ?), cancelled_by = COALESCE(cancelled_by, 'jonathan'),
             archived_at = COALESCE(archived_at, ?), deleted_at = ? WHERE id = ?`).bind(randomHex(16), randomHex(16), at, at, at, r.id),
           db.prepare("UPDATE payments SET note = '' WHERE request_id = ?").bind(r.id));
       } else {

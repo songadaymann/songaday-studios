@@ -19,7 +19,7 @@ import {
   loadByShareToken, loadByToken, newToken, newYorkDate, parseDollars, placeInLine, readForm, shortDate, siteOrigin,
   sniffAudio, transitionProblem, visitorKey
 } from './commission-core.mjs';
-import { claimLapsedBefore, emailParts, flushOutbox, queueEmail } from './commission-email.mjs';
+import { claimLapsedBefore, emailParts, flushOutbox, queueEmail, threadSubject } from './commission-email.mjs';
 import {
   SESSION_ID, StripeError, createCheckout, ensurePlanSchedule, handleStripeWebhook, paymentProblem, settleCheckoutSession, stopPlan, stripe
 } from './commission-stripe.mjs';
@@ -194,6 +194,7 @@ export async function createRequest(env, answers, { memoKey = null, now = new Da
     memo_key: memoKey, story: answers.story, leave_out: answers.leave_out, deadline: answers.deadline || null,
     may_publish: answers.may_publish === 'yes' ? 1 : 0, wants_video: answers.wants_video, requested_at: now.toISOString()
   };
+  row.thread_subject = threadSubject(row, { held });
   const columns = Object.keys(row);
   const insert = db.prepare(`INSERT INTO requests (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`).bind(...Object.values(row));
   if (held) {
@@ -627,7 +628,8 @@ async function dailySummary(env, now, today) {
     all('SELECT status FROM plans WHERE ended_at > ?', since),
     db.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(status = 'writing'), 0) AS writing FROM requests WHERE ${IN_LINE}`).first(),
     db.prepare("SELECT COUNT(*) AS count FROM requests WHERE status = 'delivered' AND paid_at IS NULL AND archived_at IS NULL").first('count'),
-    db.prepare('SELECT COUNT(*) AS count FROM outbox WHERE sent_at IS NULL AND failed_at IS NULL AND created_at < ?').bind(runStart).first('count'),
+    db.prepare(`SELECT COUNT(*) AS count, COALESCE(SUM(last_error IN ('E_GMAIL_SIGN_IN', 'E_GMAIL_NOT_ALLOWED')), 0) AS gmail
+      FROM outbox WHERE sent_at IS NULL AND failed_at IS NULL AND created_at < ?`).bind(runStart).first(),
     db.prepare('SELECT COUNT(*) AS count FROM outbox WHERE failed_at IS NOT NULL AND failed_at > ?').bind(since).first('count'),
     // Paid for a song that isn't there: cancelled, or back in line after Undo delivery.
     all(`SELECT DISTINCT p.request_id AS id, r.status FROM payments p JOIN requests r ON r.id = p.request_id
@@ -642,7 +644,7 @@ async function dailySummary(env, now, today) {
     all(`SELECT p.request_id AS id FROM plans p WHERE (SELECT COUNT(*) FROM payments WHERE subscription_id = p.subscription_id) > p.months`),
     db.prepare("SELECT COUNT(*) AS count FROM requests WHERE status = 'held'").first('count')
   ]);
-  const news = fresh.length + deadlines.length + payments.length + ended.length + stuck + failed + notDelivered.length
+  const news = fresh.length + deadlines.length + payments.length + ended.length + stuck.count + failed + notDelivered.length
     + twice.length + unended.length + overpaid.length + held;
   if (!news) return null;
   const paidSum = payments.reduce((sum, payment) => sum + payment.amount_cents, 0);
@@ -657,9 +659,11 @@ async function dailySummary(env, now, today) {
     `Delivered, not paid: ${unpaid}`,
     `Paid since the last summary: ${payments.length} payment${payments.length === 1 ? '' : 's'}, ${dollars(paidSum)}`,
     `Monthly plans finished: ${finished} · stopped early: ${ended.length - finished}`,
-    `Emails that haven't gone out: ${stuck} · failed: ${failed}`
+    `Emails that haven't gone out: ${stuck.count} · failed: ${failed}`
   ];
   const look = [
+    // Deliver's emails go from his Gmail, and wait while Google won't take them.
+    ...(stuck.gmail ? [`Gmail needs connecting again (node connect-gmail.mjs): ${stuck.gmail} email${stuck.gmail === 1 ? '' : 's'} waiting`] : []),
     ...notDelivered.map((row) => `#${row.id} was paid ${row.status === 'cancelled' ? 'after it was cancelled' : 'while it was back in line'}`),
     ...twice.map((row) => `#${row.id} was paid twice`),
     ...unended.map((row) => `#${row.id} has a monthly plan with no end set`),

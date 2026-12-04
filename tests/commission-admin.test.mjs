@@ -169,7 +169,7 @@ test('delivering stores the song, marks it delivered and emails them the title',
   assert.match(row.audio_key, new RegExp(`^songs/${id}/[0-9a-f]{16}\\.mp3$`));
   assert.equal(env.COMMISSION_FILES.objects.get(row.audio_key).httpMetadata.contentType, 'audio/mpeg');
   const [email] = env.COMMISSIONS_DB.rows('outbox', "kind = 'delivered'");
-  assert.equal(email.subject, 'Your song is ready');
+  assert.equal(email.subject, 'Your song for Siobhan, my sister', 'every email about one song has its one subject');
   assert.match(email.text, /I finished your song for Siobhan, my sister\. It's called "Forty & Fabulous"\./);
   assert.match(email.html, /Forty &amp; Fabulous/);
   assert.match(email.text, /spread it over 3, 6 or 12 months/);
@@ -263,7 +263,7 @@ test('every move goes through the transition rules, and a refused one is a 409',
   assert.ok(status().writing_at);
   // The buyer hears it, since their Cancel is gone from here on.
   const [started] = env.COMMISSIONS_DB.rows('outbox', "kind = 'writing'");
-  assert.equal(started.subject, "I've started writing your song");
+  assert.equal(started.subject, 'Your song for Siobhan, my sister');
   assert.match(started.text, /I've started writing your song for Siobhan, my sister\. I'll email you as soon as it's ready\./);
   assert.match(started.text, /it can't be cancelled from your page/);
   const again = await post(env, id, { action: 'writing' });
@@ -459,6 +459,7 @@ test('Delete for good removes a request with no payments, and blanks one with pa
   assert.equal(row.status, 'cancelled');
   assert.deepEqual([row.buyer_name, row.buyer_email, row.email_key, row.recipient, row.story, row.title, row.audio_key], ['', '', '', '', '', null, null]);
   assert.deepEqual([row.work_notes, row.work_lyrics, row.work_saved_at, row.final_lyrics, row.final_at], [null, '', null, null, null]);
+  assert.deepEqual([row.thread_subject, row.thread_message_id], [null, null], 'the subject names who the song was for');
   assert.equal((await asAdmin(env, `/commission/admin/${paid.id}/write`)).status, 410);
   // Every column that could name them is blank: nothing in the row still says paid@.
   assert.doesNotMatch(JSON.stringify(row), /paid@|Paid for, then/);
@@ -724,7 +725,7 @@ test('Deliver shows the email it will send, and sent unchanged it is the email t
   const neutral = (row, field) => row[field].replaceAll(tokens(row).token, 'PAGE').replaceAll(tokens(row).share_token, 'SHARE');
   assert.equal(neutral(mine, 'text'), neutral(template, 'text'));
   assert.equal(neutral(mine, 'html'), neutral(template, 'html'));
-  assert.equal(mine.subject, 'Your song is ready');
+  assert.equal(mine.subject, template.subject.replace('Siobhan, my sister', mine.subject.slice('Your song for '.length)));
 
   // Someone who asked for a video sees the sentence about it, to keep or cut.
   const video = await makeRequest(env, { email: 'video@example.com', video: 'yes' });
@@ -757,7 +758,7 @@ test('the delivery email goes out as he wrote it, buttons and all', async () => 
   // Updating with his own words, and [Link to share] where he wants it.
   await deliver(env, id, { title: 'Siobhan & Biscuit (louder)', file: null, message: 'Pat,\n\nI made Biscuit louder in "[title]".\n[Your page]\n\nPass it on with this:\n[Link to share]\n\nJ' });
   const [updated] = env.COMMISSIONS_DB.rows('outbox', "kind = 'updated'");
-  assert.equal(updated.subject, 'I updated your song');
+  assert.equal(updated.subject, 'Your song for Siobhan, my sister');
   assert.equal(updated.text, `Pat,\n\nI made Biscuit louder in "Siobhan & Biscuit (louder)".\n${page}\n\nPass it on with this:\nhttps://songaday.studio/commission/share/${shareToken}\n\nJ\n`);
 });
 

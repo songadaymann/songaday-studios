@@ -139,7 +139,8 @@ test('a good request is saved cleaned, gets its place in line, and queues the re
   assert.equal(email.position, 1);
   assert.equal(email.request_id, row.id);
   assert.equal(email.to_email, 'pat@example.com');
-  assert.equal(email.subject, "Got it. You're #1 in line", 'no request number: how many there have been is not theirs to know');
+  assert.equal(email.subject, 'Your song for Siobhan, my sister', 'no request number, nor place in line: one subject for every email about the song');
+  assert.equal(env.COMMISSIONS_DB.one('SELECT thread_subject FROM requests WHERE id = ?', row.id).thread_subject, email.subject, 'kept, so the rest reply under it');
   assert.match(email.text, /You're #1 in line\./);
   assert.ok(email.text.includes(`https://songaday.studio/commission/s/${token}`));
   assert.equal(email.sent_at, null, 'no email binding: it waits');
@@ -554,7 +555,8 @@ test('past the day’s alarm, new requests are held out of line, Jonathan hears 
   assert.match(await (await call(env, '/commission')).text(), /Nobody’s in line right now\./, 'held isn’t in line');
 
   const [held] = db.rows('outbox', `kind = 'held' AND request_id = ${first.id}`);
-  assert.equal(held.subject, 'Got your song request');
+  assert.equal(held.subject, 'Your song request', 'held: names nobody, not even who the song is for');
+  assert.equal(db.one('SELECT thread_subject FROM requests WHERE id = ?', first.id).thread_subject, 'Your song request', 'and letting it in keeps it');
   assert.doesNotMatch(held.text + held.html, /invoice|555-0100|Billing/);
   assert.match(held.text, /^Hi,\n/);
   const alarms = db.rows('outbox', "kind = 'alarm'");

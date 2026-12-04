@@ -101,6 +101,8 @@ outside the Fridays at The Park app.
   - `commission-admin.mjs` — Jonathan's admin at `/commission/admin`, behind Cloudflare Access
   - `commission-stripe.mjs` — Stripe Checkout, the webhook, and monthly plans
   - `commission-email.mjs` — the emails and the outbox they go through
+  - `commission-gmail.mjs` — sending Deliver's emails from Jonathan's own Gmail;
+    `connect-gmail.mjs` connects it (see "Sending from your Gmail")
   - `commission-page.mjs` — the buyer's page
   - `commission-migrations/` — the schema of the `songaday-commissions` D1 database
   - `tests/fake-cloudflare.mjs` — fake D1, R2, email and rate-limit bindings and fake Stripe,
@@ -697,6 +699,29 @@ Resend. Without email set up they wait there, and so they do while sending itsel
 of those counts against an email's five tries. Each email is checked against its request as it
 goes, so nobody hears about a place in line after cancelling, or gets a reminder after paying.
 
+**One conversation per song** (since 2026-12-04, migration `0008`). Every email to a buyer about
+one song has the same subject, "Your song for Minnie" ("Your song request" when the request is
+held, or who it's for looks like a link), kept on the request (`thread_subject`) so editing the
+answers doesn't change it. The first email that goes out starts the conversation, and its
+Message-ID is kept (`thread_message_id`); every later one is "Re: …" and replies to it
+(`In-Reply-To` and `References`), so their mail app keeps the whole song together, including
+the conversation they started by replying to the first. Requests from before kept the first
+subject they actually got. The place in line, "your song is ready" and the rest are in the
+emails themselves, not the subject.
+
+**Deliver's emails come from Jonathan's Gmail** once it's connected: "your song is ready" and "I
+updated your song" go out through the Gmail API as him, land in his Sent mail, and their
+replies come to his inbox. Everything automatic (got it, place in line, payment thanks, the
+reminder, cancellations) stays on `songs@songaday.studio`, because the first email goes to
+whatever address someone types into the form, and that shouldn't come from his personal
+address. Deliver's form says which: "Subject: “Re: Your song for Minnie”, from your Gmail". Not
+connected, they go from songs@ like the rest. If Google stops taking the connection (a new
+Google password does that), they wait in the outbox, without using up their tries; the request
+page and the daily summary say "Gmail needs connecting again", and `node connect-gmail.mjs`
+fixes it. Why: on 2026-12-03 a delivery email to a Hotmail address was accepted by Microsoft
+and never seen, most likely filed as junk. Mail from his long-standing address, in a
+conversation the buyer has already replied in, has a better chance.
+
 ### Where things live
 
 - Requests, payments, monthly plans and the email outbox: the D1 database
@@ -752,6 +777,7 @@ Secrets, set with `wrangler secret put <NAME>` (locally, in `.dev.vars`):
 | `ADMIN_EMAILS` | the addresses allowed into the admin, comma-separated. A secret only so Jonathan's address stays out of this public repo. |
 | `COMMISSION_REPLY_TO` | where buyers' replies go: Jonathan's own inbox. A secret for the same reason. |
 | `COMMISSION_NOTIFY_TO` | where the daily summary goes: Jonathan's own inbox. |
+| `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `GMAIL_FROM` | Deliver's emails from Jonathan's Gmail. Set together by `node connect-gmail.mjs` (never by hand); without them those emails go from songs@. |
 | `TURNSTILE_SECRET_KEY` | already set for Fumble |
 | `ZEFFY_API_KEY` | Zeffy's API key (Zeffy dashboard: Settings, Integrations; set 2026-11-15). `monthly-giving.mjs` reads the last 32 days of payments with it and adds up one charge from each monthly gift still running, for the form in `ZEFFY_CAMPAIGN_ID` (`wrangler.jsonc`). Only `/commission/admin/monthly` shows the total, behind Access; no public page does, and nothing about who gave is kept. Generating a new key in Zeffy stops the old one at once. |
 
@@ -879,6 +905,48 @@ emails wait in the outbox; without Access the admin answers only on localhost wi
     `https://songaday.studio/commission` (Squarespace URL mappings), take down or repoint the
     two Bandcamp commission listings, and on launch day change `now.html`'s "Thinking about
     reopening personal song commissions" to "Taking song commissions."
+
+### Sending from your Gmail (Jonathan, once)
+
+This lets Deliver's emails go out from jonathan@jonathanmann.net (Google Workspace). It takes
+about ten minutes, all in Google Cloud, signed in as that address. The permission it asks for
+is "send email on your behalf" only: it can't read, delete or change any mail.
+
+1. Open [console.cloud.google.com](https://console.cloud.google.com), signed in as
+   jonathan@jonathanmann.net. At the top, open the project picker, then **New project**. Name it
+   `songaday-studio-mail` and create it. Make sure it's the selected project from here on.
+2. **Turn on the Gmail API.** Search the console for "Gmail API", open it, and click **Enable**.
+3. **The consent screen.** Search for "Google Auth Platform" (it was called "OAuth consent
+   screen"), and click **Get started**. App name `songaday.studio`, support email yours. For
+   **Audience**, pick **Internal**: only accounts on jonathanmann.net can use it, and Google
+   doesn't need to review it. Contact email yours, agree, **Create**.
+   - If Internal isn't offered, pick External, and afterwards, under **Audience**, click
+     **Publish app** so it's "In production". Don't leave it in "Testing": in Testing, Google
+     ends the connection after 7 days. Signing in will then say "Google hasn't verified this
+     app"; click **Advanced**, then **Go to songaday.studio**. It's your own app.
+4. **The client.** Under **Clients**, **Create client**. Application type **Desktop app**, name
+   `connect-gmail`, **Create**. In the box that opens, click **Download JSON**. That's a file
+   called `client_secret_….json`, in Downloads. Google shows the secret only now, so keep the
+   file somewhere private (not in this folder or in Dropbox); you'll need it to connect again.
+5. **Connect.** In Terminal, in this folder:
+
+   ```bash
+   node connect-gmail.mjs ~/Downloads/client_secret_*.json
+   ```
+
+   A browser tab opens on Google's sign-in. Pick jonathan@jonathanmann.net, tick **Send email
+   on your behalf**, and **Continue**. The terminal then says who you signed in as, sends you a
+   test email ("songaday.studio can send from your Gmail now"), and stores the four `GMAIL_…`
+   secrets on the live Worker with wrangler. From then on, Deliver's form says "from your Gmail".
+   - "Access blocked: … admin" means your Workspace limits apps: in
+     [admin.google.com](https://admin.google.com), **Security**, **Access and data control**,
+     **API controls**, **Manage third-party app access**, find the app (by its client ID) and
+     set it to **Trusted**. Then run step 5 again.
+
+Run step 5 again whenever the admin or the daily summary says "Gmail needs connecting again":
+after you change your Google password, after you remove the app's access from your Google
+account, or after six months with no delivery. The emails waiting go out on their own at the
+next send (any admin action on that request, Send now on the Emails tab, or the next morning).
 
 ### Running it locally
 
