@@ -39,6 +39,24 @@ test('without Access set up, the admin works only on localhost, and only with th
   assert.equal((await asAdmin({ ...exposed, COMMISSION_ADMIN_LOCAL: 'true' }, '/commission/admin')).status, 403);
 });
 
+test('signed in through Access, the header has Sign out, which goes to Access’s logout and back to the admin', async () => {
+  const { env, certs, token } = await withAccess();
+  const headers = { 'Cf-Access-Jwt-Assertion': await token() };
+  const page = await call(env, '/commission/admin', { headers }, certs);
+  assert.match(await page.text(), /Signed in as jonathan@example\.com · <a href="\/commission\/admin\/sign-out">Sign out<\/a>/);
+  const out = await call(env, '/commission/admin/sign-out', { headers }, certs);
+  assert.equal(out.status, 303);
+  const location = new URL(out.headers.get('Location'), 'https://songaday.studio');
+  assert.equal(location.pathname, '/cdn-cgi/access/logout');
+  // Access refuses a returnTo without the host (400), so it's the whole address.
+  assert.equal(location.searchParams.get('returnTo'), 'https://songaday.studio/commission/admin');
+  // Without a good token there's no way through, sign-out included.
+  assert.equal((await call(env, '/commission/admin/sign-out', {}, certs)).status, 403);
+  // wrangler dev has no Access session to end, so no link.
+  const local = await asAdmin(await commissionEnv(), '/commission/admin');
+  assert.doesNotMatch(await local.text(), /Sign out/);
+});
+
 test('a team domain pasted without https:// still works', async () => {
   const { env, team, certs, token } = await withAccess();
   const bare = { ...env, ACCESS_TEAM_DOMAIN: team.replace('https://', '') };

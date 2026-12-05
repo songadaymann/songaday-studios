@@ -622,8 +622,9 @@ and the Access application for the admin (step 4) was created. On 2026-10-25 Str
 set up in the sandbox, step 8's test-mode run passed, and the live key and live webhook went in,
 so payments have been real money since then. The real $200 payment that ends step 8 was skipped,
 so the first real buyer is the live test (check a monthly plan's webhook deliveries especially).
-Step 5's live-only settings aren't recorded as done. Step 8's cleanup of test requests #1 to #3,
-and steps 9 and 10, are still to do. While `COMMISSION_REQUESTS` isn't `"open"`, `/commission`
+Step 5's live-only settings aren't recorded as done. Test requests #1 to #3 (step 8's test-mode
+run) were deleted on 2026-12-05, with their test payments, plans, emails and files, so real
+requests start at #4. Steps 9 and 10 are still to do. While `COMMISSION_REQUESTS` isn't `"open"`, `/commission`
 goes on to the Bandcamp commission listings, as it always has, so people always have a way to buy
 a song.
 
@@ -833,6 +834,18 @@ emails wait in the outbox; without Access the admin answers only on localhost wi
      `curl -sI https://songaday.studio/commission/admin` answers 302 to
      `https://<team>.cloudflareaccess.com/...?kid=<AUD tag>`.
    - `wrangler secret put ADMIN_EMAILS` with the same address.
+   - Signing in: a passkey, or a code emailed to that address. Passkeys were added on
+     2026-12-05 (Zero Trust > Integrations > Identity providers > Passkeys, with the automatic
+     prompt on). The application accepts every login method on the team, so it needed no
+     change. To add a passkey, open the admin, choose **Sign in with a passkey**, then
+     **Don't have a passkey? Set one up**; Access emails one code to prove the address first.
+     A passkey sign-in carries the same email, so the policy and `ADMIN_EMAILS` work as before.
+     Keep the emailed code as a login method: it's the way back in without the passkey.
+   - **Sign out** in the admin's header goes to `/commission/admin/sign-out`, which sends the
+     browser to Access's logout (`/cdn-cgi/access/logout?returnTo=<the admin's address>`). That
+     ends the Access session on every application on the team, then lands on the admin's
+     sign-in. Access refuses a `returnTo` without the host, which is why the link doesn't go
+     straight to the logout.
    - A request page often stays open longer than an Access session lasts (the application's
      Session Duration, in Zero Trust). Access answers a button pressed after that with a
      redirect to its sign-in on the team domain, so the admin's `form-action` names the team

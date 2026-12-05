@@ -246,7 +246,7 @@ export function layout(title, identity, body, { page = '', script = '' } = {}) {
 <style>${STYLE}</style>
 </head>
 <body${page ? ` class="${page}"` : ''}>
-<header><p><strong><a href="/commission/admin">Commissions</a></strong> · Signed in as ${escapeHtml(identity === 'local' ? 'local (wrangler dev)' : identity)}</p></header>
+<header><p><strong><a href="/commission/admin">Commissions</a></strong> · Signed in as ${escapeHtml(identity === 'local' ? 'local (wrangler dev)' : identity)}${identity === 'local' ? '' : ' · <a href="/commission/admin/sign-out">Sign out</a>'}</p></header>
 <main>
 ${body}
 </main>${script}
@@ -1101,6 +1101,13 @@ async function admin(request, env, url, ctx) {
     const where = { '/commission/admin/held': '/commission/admin?show=held', '/commission/admin/newsletter/unsubscribe': '/commission/admin/newsletter' }[path] ?? path;
     return html(request, layout('That didn’t go through', identity, `<p class="problem" role="alert">Your sign-in had run out, so that didn’t go through. You’re signed in again now.</p>
 <p><a href="${escapeHtml(where)}">Go back and do it again</a></p>`));
+  }
+
+  // Sign out: Access's own logout ends the session on every Access app on the team, then comes
+  // back to the admin, which is its sign-in page again. Access refuses a returnTo without the
+  // host, so the header links here rather than to the logout itself.
+  if (path === '/commission/admin/sign-out' && read) {
+    return back(`/cdn-cgi/access/logout?returnTo=${encodeURIComponent(`${url.origin}/commission/admin`)}`);
   }
 
   // The newsletter's pages, behind the same two checks.
