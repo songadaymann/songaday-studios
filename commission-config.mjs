@@ -38,11 +38,25 @@ export const FORM_MAX_BYTES = MEMO_MAX_BYTES + 256 * 1024;
 // The deliver form: the song plus room for the lyrics.
 export const DELIVER_MAX_BYTES = SONG_MAX_BYTES + 256 * 1024;
 
+// Photos and videos for a music video, sent from the buyer's page in pieces of UPLOAD_PART_BYTES
+// (a request to the site can't be over 100 MB; R2 puts the pieces back together, and wants every
+// piece but the last at least 5 MiB and the same size). They wait in R2 only until Jonathan's Mac
+// takes them (commission-sync.mjs).
+export const UPLOAD_PART_BYTES = 16 * 1024 * 1024;
+export const UPLOAD_FILE_MAX_BYTES = 4 * 1024 * 1024 * 1024;
+export const UPLOAD_MAX_FILES = 100;
+export const UPLOAD_MAX_BYTES = 20 * 1024 * 1024 * 1024;
+// The Mac deletes its copies this many days after the later of the due date and the video going
+// out. Files of a cancelled request that the Mac never took are deleted from R2 after as long.
+export const UPLOAD_KEEP_DAYS = 10;
+// A file still being sent after this many days was given up on: its pieces are deleted.
+export const UPLOAD_STALE_DAYS = 2;
+
 // Characters.
 export const LIMITS = {
   name: 100, email: 254, recipient: 200, relationship: 200, occasion: 200,
   names: 1000, storyMin: 20, story: 10000, leave_out: 2000, title: 200, lyrics: 20000,
-  note: 2000, message: 2000, video_url: 500,
+  note: 2000, message: 2000, video_url: 500, upload_name: 120,
   // Each of the Write page's two documents.
   work: 50000,
   // The delivery email, as Jonathan writes it in Deliver.

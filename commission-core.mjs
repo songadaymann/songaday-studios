@@ -104,6 +104,56 @@ export function sniffAudio(bytes) {
   return null;
 }
 
+// What a photo or video for a music video really is, from its first bytes (at least 16; the name
+// and the browser's type are ignored), or null when it's neither: { kind, ext, type, exts }.
+// `exts` are the endings a file of that type can have, so a name can keep its own.
+// Not MP4_AUDIO_BRANDS: ordinary MP4 videos carry those brands too.
+const QUICKTIME_ATOMS = new Set(['moov', 'mdat', 'wide', 'free', 'skip', 'pnot']);
+const HEIF_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'mif1', 'msf1']);
+const AVIF_BRANDS = new Set(['avif', 'avis']);
+const MP4_VIDEO_BRANDS = new Set(['isom', 'iso2', 'iso3', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'dash', 'MSNV', 'NDAS', 'XAVC', 'f4v ', 'mmp4']);
+const M4V_BRANDS = new Set(['M4V ', 'M4VH', 'M4VP']);
+const media = (kind, type, ...exts) => ({ kind, type, ext: exts[0], exts });
+export function sniffMedia(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const ascii = (start, end) => String.fromCharCode(...b.subarray(start, end));
+  if (b.length < 16) return null;
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return media('photo', 'image/jpeg', 'jpg', 'jpeg', 'jpe');
+  if (b[0] === 0x89 && ascii(1, 4) === 'PNG' && b[4] === 0x0d && b[5] === 0x0a) return media('photo', 'image/png', 'png');
+  if (ascii(0, 6) === 'GIF87a' || ascii(0, 6) === 'GIF89a') return media('photo', 'image/gif', 'gif');
+  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return media('photo', 'image/webp', 'webp');
+  if (ascii(0, 4) === 'II*\0' || ascii(0, 4) === 'MM\0*') return media('photo', 'image/tiff', 'tif', 'tiff', 'dng');
+  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'AVI ') return media('video', 'video/x-msvideo', 'avi');
+  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) {
+    return ascii(4, b.length).includes('matroska') ? media('video', 'video/x-matroska', 'mkv') : media('video', 'video/webm', 'webm');
+  }
+  if (ascii(4, 8) === 'ftyp') {
+    const brand = ascii(8, 12);
+    if (HEIF_BRANDS.has(brand)) return media('photo', 'image/heic', 'heic', 'heif');
+    if (AVIF_BRANDS.has(brand)) return media('photo', 'image/avif', 'avif');
+    if (brand === 'qt  ') return media('video', 'video/quicktime', 'mov', 'qt');
+    if (M4V_BRANDS.has(brand)) return media('video', 'video/x-m4v', 'm4v', 'mp4');
+    if (brand.startsWith('3g')) return media('video', 'video/3gpp', '3gp', '3g2');
+    if (MP4_VIDEO_BRANDS.has(brand)) return media('video', 'video/mp4', 'mp4', 'm4v', 'mov');
+    return null;
+  }
+  // QuickTime files from before ftyp start straight in with their atoms.
+  if (QUICKTIME_ATOMS.has(ascii(4, 8))) return media('video', 'video/quicktime', 'mov', 'qt');
+  return null;
+}
+
+// A file's name as a buyer had it, safe to show and to save under: one line, no slashes or
+// characters Finder or Windows refuse, not hidden, at most about 110 characters. Once its contents
+// are known (`found`, from sniffMedia), the ending is one they call for: IMG_1.jpg holding a PNG
+// becomes IMG_1.png, and a name with no ending gets one.
+export function uploadName(name, found = null) {
+  const clean = cleanLine(String(name ?? '')).replace(/[\\/:*?"<>|]/g, '-').replace(/^[.\s-]+/, '').trim();
+  const [, stem, ending = ''] = /^(.*?)(?:\.([A-Za-z0-9]{1,5}))?$/.exec(clean);
+  const ext = !found || found.exts.includes(ending.toLowerCase()) ? ending : found.ext;
+  const short = [...(stem.trim() || 'file')].slice(0, 100).join('').trim();
+  return ext ? `${short}.${ext}` : short;
+}
+
 // Every move a request can make, and who can make it (section 3 of the design). Every route
 // asks transitionProblem first, so the tests can check each allowed and refused move here.
 export const TRANSITIONS = {

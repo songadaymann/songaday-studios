@@ -2,7 +2,8 @@
 // commission/index.html and commission/song.html; see commission.mjs). The buyer's private page
 // is renderSongPage inside the song.html shell. Everything a buyer or Jonathan typed is escaped.
 import { escapeHtml } from './fumble-page.mjs';
-import { PLAN_MONTHS, PRICES } from './commission-config.mjs';
+import { PLAN_MONTHS, PRICES, UPLOAD_FILE_MAX_BYTES } from './commission-config.mjs';
+import { fileSize } from './commission-uploads.mjs';
 import { aboutDays, daysAway, dollars, lateBy, newYorkDate, pagePath, sharePath, shortDate } from './commission-core.mjs';
 
 const paragraphs = (text) => String(text ?? '').split(/\n{2,}/).filter(Boolean)
@@ -69,12 +70,33 @@ ${answers(request)}
 ${cancel(request)}`;
 }
 
+// Photos and videos for a music video, while they can still send them (uploadsOpen): `uploads`
+// is what's arrived, or null when the section isn't shown. The got-it email links to #photos.
+// commission-page.js does the sending, in pieces; without JavaScript the section says so.
+function photos(request, uploads) {
+  if (!uploads) return '';
+  const got = uploads.map((file) => `<li>${escapeHtml(file.name)} <span class="commission-fine">${fileSize(file.size)}</span></li>`).join('\n    ');
+  return `<section class="commission-box commission-photos" id="photos" aria-labelledby="photos-title" data-uploads="${pagePath(request)}/uploads" data-max-bytes="${UPLOAD_FILE_MAX_BYTES}">
+  <h2 id="photos-title">Photos and videos for your video</h2>
+  <p>Send me photos and videos for your music video: people, places, pets, old pictures, short clips. The more the better. They come straight to me, and I delete them once your video’s done.</p>
+  <noscript><p class="commission-note">Sending them needs JavaScript. Turn it on for this page, or reply to one of my emails.</p></noscript>
+  <div data-upload-controls hidden>
+    <label class="commission-button commission-pick">Choose photos and videos<input type="file" multiple accept="image/*,video/*" data-upload-input></label>
+    <p class="commission-fine">Up to ${UPLOAD_FILE_MAX_BYTES / 1024 ** 3} GB a file. Keep this page open until they’re all in.</p>
+    <ul class="commission-sending" data-upload-progress></ul>
+  </div>
+  <p class="commission-status" data-upload-status role="status" aria-live="polite"></p>
+  <h3${uploads.length ? '' : ' hidden'} data-upload-heading>What I’ve got</h3>
+  <ul class="commission-received" data-upload-list>${got ? `\n    ${got}\n  ` : ''}</ul>
+</section>`;
+}
+
 // The email with this page's link may wait in the outbox, or land in spam, and this page is the
 // buyer's only way back. The browser script takes ?new off the address, so a bookmark made now
 // doesn't show this every time.
 const newNote = (isNew) => isNew ? `<p class="commission-note" role="status">Got it. Bookmark this page: it’s your way back to your request. I’m emailing you the link too (look in spam if it doesn’t come). Keep it to yourself: anyone who has it can see your page.</p>\n` : '';
 
-function inLine(request, { position, isNew, today }) {
+function inLine(request, { position, isNew, today, uploads }) {
   const writing = request.status === 'writing';
   const note = newNote(isNew);
   const then = `When your song is done, it’ll be right here, and you’ll pay what you can, from ${dollars(request.floor_cents)}.`;
@@ -91,6 +113,7 @@ function inLine(request, { position, isNew, today }) {
   return `${note}<p class="commission-eyebrow">Your song${request.recipient ? ` for ${escapeHtml(request.recipient)}` : ''}</p>
 ${heading}
 ${late}
+${photos(request, uploads)}
 ${writing || position === 1 ? '' : updates(request)}
 ${answers(request)}
 ${request.status === 'requested' ? cancel(request) : ''}`;
@@ -203,7 +226,8 @@ function delivered(request, options) {
 <audio class="commission-player" controls controlslist="nodownload" preload="metadata" src="${pagePath(request)}/listen"></audio>
 ${video}
 ${lyrics}
-${request.paid_at ? paidSection(request, options) : payForm(request, options)}`;
+${request.paid_at ? paidSection(request, options) : payForm(request, options)}
+${photos(request, options.uploads)}`;
 }
 
 // Why the last thing they tried didn't work, at the top of the page: a refused form re-renders the
@@ -218,7 +242,7 @@ export function renderSongPage(request, options = {}) {
 }
 
 function songPageParts(request, { payments = [], plans = [], position = null, isNew = false,
-  pending = false, stripeReady = false, choice = null, today = newYorkDate(new Date()) }) {
+  pending = false, stripeReady = false, choice = null, uploads = null, today = newYorkDate(new Date()) }) {
   if (request.status === 'cancelled') {
     return {
       title: 'Cancelled · Song A Day Studio',
@@ -228,10 +252,10 @@ function songPageParts(request, { payments = [], plans = [], position = null, is
     };
   }
   if (request.status === 'delivered') {
-    return { title: `${request.title} · Song A Day Studio`, main: delivered(request, { payments, plans, stripeReady, pending, choice }) };
+    return { title: `${request.title} · Song A Day Studio`, main: delivered(request, { payments, plans, stripeReady, pending, choice, uploads }) };
   }
   if (request.status === 'held') return { title: 'Your song · Song A Day Studio', main: held(request, { isNew }) };
-  return { title: 'Your song · Song A Day Studio', main: inLine(request, { position, isNew, today }) };
+  return { title: 'Your song · Song A Day Studio', main: inLine(request, { position, isNew, today, uploads }) };
 }
 
 // The page a buyer can pass on (sharePath): the song, any video and the lyrics, and the download

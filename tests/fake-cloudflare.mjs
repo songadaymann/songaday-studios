@@ -16,7 +16,7 @@ const root = new URL('../', import.meta.url);
 // The commission tables as the live database has them: the first migration and the later ones
 // that change those tables (the store's and the Donate test's tests load their own), and the
 // newsletter's, which shares the database.
-export const migration = (await Promise.all(['0001_commissions.sql', '0006_writing.sql', '0007_newsletter.sql', '0008_threads.sql']
+export const migration = (await Promise.all(['0001_commissions.sql', '0006_writing.sql', '0007_newsletter.sql', '0008_threads.sql', '0009_uploads.sql']
   .map((name) => readFile(new URL(`commission-migrations/${name}`, root), 'utf8')))).join('\n');
 
 // D1's prepare/bind/all/first/run/batch over node:sqlite. A batch is one transaction, like D1's.
@@ -82,20 +82,59 @@ export function fakeD1(sql = migration) {
   return db;
 }
 
-// An R2 bucket: put (a Blob, bytes or a string), get with a range, head and delete.
+// An R2 bucket: put (a Blob, bytes, a string or a stream), get with a range, head, delete, list,
+// and multipart uploads with R2's rules: every part but the last at least 5 MiB, and the same size.
+const MIN_PART = 5 * 1024 * 1024;
 export function fakeR2() {
   const objects = new Map();
+  const uploads = new Map();   // upload id → { key, parts: Map(part number → bytes), httpMetadata }
+  let made = 0;
   const meta = (key, object) => ({
     key, size: object.bytes.length, httpEtag: `"${object.etag}"`, etag: object.etag, uploaded: object.uploaded,
     httpMetadata: object.httpMetadata
   });
+  const bytesOf = async (value) => value instanceof Blob ? new Uint8Array(await value.arrayBuffer())
+    : value instanceof ReadableStream ? new Uint8Array(await new Response(value).arrayBuffer())
+      : typeof value === 'string' ? new TextEncoder().encode(value) : new Uint8Array(value);
+  const store = (key, bytes, httpMetadata = {}) => {
+    objects.set(key, { bytes, httpMetadata, uploaded: new Date('2026-10-23T12:00:00Z'), etag: `e${++made}` });
+    return meta(key, objects.get(key));
+  };
+  const multipart = (key, uploadId) => ({
+    key,
+    uploadId,
+    async uploadPart(partNumber, value) {
+      const upload = uploads.get(uploadId);
+      if (!upload || upload.key !== key) throw new Error('uploadPart: NoSuchUpload');
+      upload.parts.set(partNumber, await bytesOf(value));
+      return { partNumber, etag: `p${uploadId}-${partNumber}` };
+    },
+    async abort() {
+      uploads.delete(uploadId);
+    },
+    async complete(parts) {
+      const upload = uploads.get(uploadId);
+      if (!upload || upload.key !== key) throw new Error('complete: NoSuchUpload');
+      const chosen = [...parts].sort((a, b) => a.partNumber - b.partNumber).map((part) => {
+        const bytes = upload.parts.get(part.partNumber);
+        if (!bytes || part.etag !== `p${uploadId}-${part.partNumber}`) throw new Error('complete: InvalidPart');
+        return bytes;
+      });
+      chosen.slice(0, -1).forEach((bytes) => {
+        if (bytes.length < MIN_PART) throw new Error('complete: EntityTooSmall');
+        if (bytes.length !== chosen[0].length) throw new Error('complete: parts differ in size');
+      });
+      const whole = new Uint8Array(chosen.reduce((sum, bytes) => sum + bytes.length, 0));
+      chosen.reduce((at, bytes) => (whole.set(bytes, at), at + bytes.length), 0);
+      uploads.delete(uploadId);
+      return store(key, whole, upload.httpMetadata);
+    }
+  });
   return {
     objects,
+    uploads,
     async put(key, value, options = {}) {
-      const bytes = value instanceof Blob ? new Uint8Array(await value.arrayBuffer())
-        : typeof value === 'string' ? new TextEncoder().encode(value) : new Uint8Array(value);
-      objects.set(key, { bytes, httpMetadata: options.httpMetadata ?? {}, uploaded: new Date('2026-10-23T12:00:00Z'), etag: `e${objects.size + 1}` });
-      return meta(key, objects.get(key));
+      return store(key, await bytesOf(value), options.httpMetadata ?? {});
     },
     async head(key) {
       return objects.has(key) ? meta(key, objects.get(key)) : null;
@@ -109,7 +148,17 @@ export function fakeR2() {
     },
     async delete(keys) {
       for (const key of [keys].flat()) objects.delete(key);
-    }
+    },
+    async list({ prefix = '', limit = 1000 } = {}) {
+      const keys = [...objects.keys()].filter((key) => key.startsWith(prefix)).sort().slice(0, limit);
+      return { objects: keys.map((key) => meta(key, objects.get(key))), truncated: false };
+    },
+    async createMultipartUpload(key, options = {}) {
+      const uploadId = `u${++made}`;
+      uploads.set(uploadId, { key, parts: new Map(), httpMetadata: options.httpMetadata ?? {} });
+      return multipart(key, uploadId);
+    },
+    resumeMultipartUpload: (key, uploadId) => multipart(key, uploadId)
   };
 }
 
@@ -227,6 +276,7 @@ export async function commissionEnv(overrides = {}) {
     COMMISSIONS_DB: fakeD1(),
     COMMISSION_FILES: fakeR2(),
     COMMISSION_LIMIT: fakeRateLimit(true),
+    UPLOAD_LIMIT: fakeRateLimit(true),
     ASSETS: await fakeAssets(),
     TURNSTILE_SITE_KEY: 'site-key',
     TURNSTILE_SECRET_KEY: 'turnstile-secret',
@@ -318,3 +368,39 @@ export const LOCAL = 'http://localhost:8787';
 
 // Marks an outbox's unsent rows as sent, as if a binding had sent them.
 export const markSent = (db, at = new Date().toISOString()) => db.exec('UPDATE outbox SET sent_at = ? WHERE sent_at IS NULL', at);
+
+// Photos and videos for a music video (commission-uploads.mjs): JSON and piece bodies with their
+// lengths, a JPEG and a QuickTime file of any size, and a whole file sent the way the page sends it.
+export const jsonInit = (method, body) => {
+  const text = JSON.stringify(body);
+  return { method, body: text, headers: { 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(text)) } };
+};
+export const putInit = (bytes) => ({ method: 'PUT', body: bytes, headers: { 'Content-Length': String(bytes.length) } });
+
+export const jpeg = (size = 2048) => {
+  const bytes = new Uint8Array(size).fill(7);
+  bytes.set([0xff, 0xd8, 0xff, 0xe0]);
+  return bytes;
+};
+export const mov = (size) => {
+  const bytes = new Uint8Array(size).fill(9);
+  bytes.set([0, 0, 0, 0x14, ...Buffer.from('ftypqt  ')]);
+  return bytes;
+};
+
+// Sends one file the way the page does. Returns { status, body, id }.
+export async function sendFile(env, token, name, bytes) {
+  const base = `/commission/s/${token}/uploads`;
+  const start = await call(env, base, jsonInit('POST', { name, size: bytes.length }));
+  if (start.status !== 201) return { status: start.status, body: await start.json() };
+  const { id, partSize, parts } = await start.json();
+  const pieces = [];
+  for (let number = 1; number <= parts; number++) {
+    const piece = bytes.subarray((number - 1) * partSize, Math.min(bytes.length, number * partSize));
+    const response = await call(env, `${base}/${id}/${number}`, putInit(piece));
+    if (response.status !== 200) throw new Error(`piece ${number}: ${response.status}`);
+    pieces.push(await response.json());
+  }
+  const complete = await call(env, `${base}/${id}/complete`, jsonInit('POST', { parts: pieces }));
+  return { status: complete.status, body: await complete.json(), id };
+}

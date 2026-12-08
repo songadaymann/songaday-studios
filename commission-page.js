@@ -102,4 +102,163 @@
     pay.addEventListener("change", update);
     update();
   }
+
+  // Photos and videos for a music video (the buyer's page, #photos). A request to the site can't
+  // be over 100 MB, so each file goes in pieces the size the server asks for, and the server has
+  // them put back together. Three files at a time, one piece at a time each. A piece that fails
+  // is tried three more times; a file that still can't go is given up on, so its pieces don't
+  // wait on the server.
+  const photos = document.querySelector("[data-uploads]");
+  if (photos) {
+    const base = photos.dataset.uploads;
+    const maxBytes = Number(photos.dataset.maxBytes);
+    const input = photos.querySelector("[data-upload-input]");
+    const sending = photos.querySelector("[data-upload-progress]");
+    const status = photos.querySelector("[data-upload-status]");
+    const received = photos.querySelector("[data-upload-list]");
+    const heading = photos.querySelector("[data-upload-heading]");
+    const AT_ONCE = 3;
+    const TRIES = 4;
+    const queue = [];
+    let active = 0;
+    let done = 0;
+    let failed = 0;
+    photos.querySelector("[data-upload-controls]").hidden = false;
+
+    const size = (bytes) => bytes >= 1073741824 ? `${(bytes / 1073741824).toFixed(1)} GB`
+      : bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+    // The server said no, and asking again won't change that.
+    class Refused extends Error {}
+    const failure = (status, result) => {
+      const message = result.error || "That didn’t go through.";
+      return status >= 400 && status < 500 && status !== 429 ? new Refused(message) : new Error(message);
+    };
+
+    async function ask(path, body) {
+      let response;
+      try {
+        response = await fetch(base + path, {
+          method: "POST",
+          headers: { Accept: "application/json", "Content-Type": "application/json" },
+          body: JSON.stringify(body ?? {})
+        });
+      } catch {
+        throw new Error("The connection dropped.");
+      }
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw failure(response.status, result);
+      return result;
+    }
+
+    // One piece, reporting how much of it has gone. Resolves to { partNumber, etag }.
+    function put(path, piece, progress) {
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("PUT", base + path);
+        xhr.setRequestHeader("Accept", "application/json");
+        xhr.upload.onprogress = (event) => progress(event.loaded);
+        xhr.onload = () => {
+          let result = {};
+          try { result = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+          if (xhr.status >= 200 && xhr.status < 300) resolve(result);
+          else reject(failure(xhr.status, result));
+        };
+        xhr.onerror = () => reject(new Error("The connection dropped."));
+        xhr.send(piece);
+      });
+    }
+
+    async function retry(work) {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await work();
+        } catch (error) {
+          if (error instanceof Refused || attempt >= TRIES) throw error;
+          await pause(2000 * attempt * attempt);
+        }
+      }
+    }
+
+    function showReceived(uploads) {
+      received.replaceChildren(...uploads.map((file) => {
+        const item = document.createElement("li");
+        const fine = document.createElement("span");
+        fine.className = "commission-fine";
+        fine.textContent = size(file.size);
+        item.append(`${file.name} `, fine);
+        return item;
+      }));
+      heading.hidden = !uploads.length;
+    }
+
+    function tally() {
+      const left = active + queue.length;
+      if (left) status.textContent = `Sending ${left === 1 ? "1 file" : `${left} files`}. Keep this page open until they’re in.`;
+      else if (failed) status.textContent = `${done ? `${done} sent. ` : ""}${failed === 1 ? "One" : failed} didn’t go through: see above.`;
+      else if (done) status.textContent = done === 1 ? "Got it. Thank you!" : `Got all ${done}. Thank you!`;
+    }
+
+    async function send(file, row) {
+      const bar = row.querySelector("progress");
+      const note = row.querySelector("[data-note]");
+      let id = null;
+      try {
+        if (!file.size) throw new Refused("That file is empty.");
+        if (file.size > maxBytes) throw new Refused(`That’s too big: each file can be up to ${Math.round(maxBytes / 1073741824)} GB.`);
+        const started = await retry(() => ask("", { name: file.name, size: file.size }));
+        id = started.id;
+        const parts = [];
+        for (let number = 1; number <= started.parts; number++) {
+          const from = (number - 1) * started.partSize;
+          const piece = file.slice(from, Math.min(file.size, from + started.partSize));
+          parts.push(await retry(() => put(`/${id}/${number}`, piece, (loaded) => { bar.value = from + loaded; })));
+        }
+        bar.removeAttribute("value");
+        note.textContent = "Checking it…";
+        const result = await retry(() => ask(`/${id}/complete`, { parts }));
+        showReceived(result.uploads);
+        row.remove();
+        done++;
+      } catch (error) {
+        failed++;
+        bar.remove();
+        note.textContent = error.message;
+        if (id !== null) ask(`/${id}/abort`).catch(() => {});
+      }
+    }
+
+    function pump() {
+      while (active < AT_ONCE && queue.length) {
+        const [file, row] = queue.shift();
+        active++;
+        send(file, row).finally(() => { active--; pump(); });
+      }
+      tally();
+    }
+
+    input.addEventListener("change", () => {
+      if (!active && !queue.length) { done = 0; failed = 0; }
+      for (const file of input.files) {
+        const row = document.createElement("li");
+        const fine = document.createElement("span");
+        fine.className = "commission-fine";
+        fine.textContent = size(file.size);
+        const bar = document.createElement("progress");
+        bar.max = file.size || 1;
+        bar.value = 0;
+        const note = document.createElement("span");
+        note.className = "commission-fine";
+        note.dataset.note = "";
+        row.append(`${file.name} `, fine, bar, note);
+        sending.append(row);
+        queue.push([file, row]);
+      }
+      input.value = "";
+      pump();
+    });
+    window.addEventListener("beforeunload", (event) => {
+      if (active || queue.length) event.preventDefault();
+    });
+  }
 })();

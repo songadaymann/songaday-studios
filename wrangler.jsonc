@@ -60,7 +60,10 @@
       "simple": { "limit": 3, "period": 60 }
     },
     // Newsletter sign-ups (newsletter.mjs), per visitor IP, counted but never stored.
-    {"name": "NEWSLETTER_LIMIT", "namespace_id": "20261201", "simple": {"limit": 3, "period": 60}}
+    {"name": "NEWSLETTER_LIMIT", "namespace_id": "20261201", "simple": {"limit": 3, "period": 60}},
+    // Photos and videos for music videos (commission-uploads.mjs): files started and pieces sent,
+    // per buyer link, and the Mac's sync calls, per IP. Generous: a phone sends 3 files at once.
+    {"name": "UPLOAD_LIMIT", "namespace_id": "20261208", "simple": {"limit": 300, "period": 60}}
   ],
   // Cloudflare Email Service, for commission emails and the newsletter's confirmation emails
   // (newsletter-email.mjs: same domain and sender, so a second binding would separate nothing).
@@ -99,6 +102,10 @@
     // songaday.studio has Email Sending on (since 2026-10-24); its mail is still iCloud's.
     "COMMISSION_FROM_EMAIL": "songs@songaday.studio",
     "COMMISSION_FROM_NAME": "Jonathan Mann",
+    // Jonathan's Mac makes a folder for each personal request from this time on (UTC, a date or
+    // an ISO time; commission-sync.mjs). Requests from before keep the folders he made himself.
+    // The Mac's key is the secret COMMISSION_SYNC_KEY (README, "Your Mac's sync").
+    "COMMISSION_FOLDERS_FROM": "2026-12-08",
     // Cloudflare Access for /commission/admin: the team domain, and the AUD tag of the
     // "songaday.studio commission admin" application (created 2026-10-24). Empty means the admin
     // answers only on localhost (wrangler dev).

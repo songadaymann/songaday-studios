@@ -109,7 +109,11 @@ const TEMPLATES = {
       `Thanks for asking me to write a song${forWhom(r)}. You're #${d.position} in line.`,
       ...late(r, d),
       `I write songs in the order they come in, and I'll email you when you move up (once a day at most). When your song is done, you'll get a private page where you can listen to it and read the lyrics. You pay then, whatever you can from ${dollars(r.floor_cents)}, and that unlocks the download.`,
-      ...(r.wants_video ? ["You asked about a music video too. I'll email you about it."] : []),
+      // The upload section of their page (commission-page.mjs, photos()).
+      ...(r.wants_video ? [{
+        lead: "You asked for a music video too. When you're ready, send me photos and videos for it here. The more the better: people, places, pets, old pictures, short clips.",
+        url: `${d.page}#photos`, label: 'Add photos and videos'
+      }] : []),
       { lead: "Here's your page, with everything you told me:", url: d.page, label: 'Your page' },
       'Keep that link to yourself. Anyone who has it can see your page. Changed your mind? You can cancel there until I start writing.',
       'If you think of anything else, just reply to this email.',

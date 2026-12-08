@@ -103,3 +103,15 @@
 .commission-plan-note { min-height: 1.5em; margin: .6rem 0 0; color: var(--white-muted); }
 .commission-lyrics { margin: clamp(2.5rem, 5vw, 3.5rem) 0 0; }
 .commission-lyrics p { margin: 0 0 1.1rem; }
+/* Photos and videos for a music video (commission-page.js sends them). The file input sits
+   inside its label, which looks like the button. */
+.commission-photos h3 { margin: 1.5rem 0 .5rem; font-size: 1rem; letter-spacing: .06em; text-transform: uppercase; }
+.commission-pick { position: relative; margin-top: .25rem; }
+.commission-pick:focus-within { outline: 3px solid var(--white); outline-offset: 3px; }
+.commission-pick input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.commission-sending, .commission-received { display: grid; gap: .4rem; margin: .75rem 0 0; padding: 0; list-style: none; }
+.commission-sending:empty, .commission-received:empty { display: none; }
+.commission-sending li, .commission-received li { overflow-wrap: anywhere; }
+.commission-sending progress { display: block; width: 100%; height: .5rem; margin-top: .25rem; accent-color: var(--red); }
+.commission-sending [data-note] { display: block; margin-top: .25rem; }
+.commission-sending [data-note]:empty { display: none; }

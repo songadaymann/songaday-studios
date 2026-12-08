@@ -16,6 +16,7 @@ import {
 import { draftText, emailParts, flushOutbox, linksTheirPage, queueEmail } from './commission-email.mjs';
 import { GMAIL_KINDS, gmailReady } from './commission-gmail.mjs';
 import { recordPayment } from './commission-stripe.mjs';
+import { allUploads, eraseUploads, fileSize, lastCheckin, macDeleteAfter, uploadsOpen } from './commission-uploads.mjs';
 import { newsletterAdmin } from './newsletter-admin.mjs';
 
 // ---- Access ---------------------------------------------------------------------------------
@@ -496,10 +497,12 @@ async function detailPage(request, env, url, identity, now, id) {
   if (!r) return problemPage(request, identity, 'There’s no request with that number.', 404);
   const today = newYorkDate(now);
   const position = ['requested', 'writing'].includes(r.status) ? await placeInLine(db, r.id) : null;
-  const [{ results: payments }, { results: emails }, { results: plans }] = await Promise.all([
+  const [{ results: payments }, { results: emails }, { results: plans }, uploads, checkin] = await Promise.all([
     db.prepare('SELECT * FROM payments WHERE request_id = ? ORDER BY id').bind(id).all(),
     db.prepare('SELECT id, kind, subject, created_at, sent_at, failed_at, attempts, last_error FROM outbox WHERE request_id = ? ORDER BY id DESC').bind(id).all(),
-    db.prepare('SELECT * FROM plans WHERE request_id = ? ORDER BY started_at').bind(id).all()
+    db.prepare('SELECT * FROM plans WHERE request_id = ? ORDER BY started_at').bind(id).all(),
+    allUploads(db, id),
+    lastCheckin(db)
   ]);
   const doneAction = url.searchParams.get('done');
   const done = DONE[doneAction];
@@ -564,7 +567,7 @@ ${r.final_lyrics !== null ? `<h3>Final lyrics, kept ${escapeHtml(savedWhen(r.fin
   const forget = allowed('delete') ? `<details><summary>Delete for good</summary>
 <form class="panel" method="post" action="?again">
   ${hidden('action', 'delete')}
-  <p>For someone who asks to be forgotten. This deletes everything they told me, the voice memo, the song file and every email, and their links stop working. Payments stay as money records, with no name or note. It can’t be undone.</p>
+  <p>For someone who asks to be forgotten. This deletes everything they told me, the voice memo, the song file, their photos and videos (here now, on your Mac when it next checks in) and every email, and their links stop working. Payments stay as money records, with no name or note. It can’t be undone.</p>
   <label class="check"><input type="checkbox" name="confirm" value="yes" required> Yes, delete everything about this request</label>
   <button type="submit" class="danger">Delete for good</button>
 </form></details>` : '';
@@ -581,6 +584,7 @@ ${r.final_lyrics !== null ? `<h3>Final lyrics, kept ${escapeHtml(savedWhen(r.fin
 ${done ? `<p class="done" role="status">${escapeHtml(done)}${next ? ` <a href="/commission/admin/${next}">Next in line →</a>` : ''}</p>` : ''}
 <h1>Request ${r.id}${r.recipient ? ` for ${escapeHtml(r.recipient)}` : ''}</h1>
 ${card(r, { position, today, now, full: true })}
+${photosSection(env, r, uploads, checkin, now)}
 ${writing}
 ${deliver}
 ${markPaid}
@@ -597,6 +601,36 @@ ${r.deleted_at ? '' : edit}
 ${forget}
 <h2>Emails</h2>
 ${emailRows ? `<div class="table"><table><thead><tr><th>Kind</th><th>Subject</th><th>Status</th><th></th><th></th></tr></thead><tbody>${emailRows}</tbody></table></div>` : '<p>None yet.</p>'}`));
+}
+
+// Photos and videos for the music video: what they've sent, where each one is, the song's Dropbox
+// folder and when the Mac last checked in (commission-uploads.mjs, commission-sync.mjs). Shown
+// when they asked for a video or have sent anything.
+function photosSection(env, r, uploads, checkin, now) {
+  if (r.deleted_at || (!r.wants_video && !uploads.length)) return '';
+  const when = (at) => escapeHtml(shortDate(at, now));
+  const deleteAfter = macDeleteAfter(r);
+  const where = (file) => ({
+    uploading: `being sent (started ${when(file.created_at)})`,
+    ready: `waiting for your Mac (since ${when(file.uploaded_at)})`,
+    pulled: file.cleared_at ? `deleted from your Mac ${when(file.cleared_at)}`
+      : `on your Mac since ${when(file.pulled_at)}${deleteAfter ? `, until ${when(deleteAfter)}` : ''}`,
+    refused: 'not a photo or video: deleted',
+    erase: 'being deleted from your Mac'
+  })[file.state];
+  const rows = uploads.map((file) => `<tr><td>${escapeHtml(file.name)}</td><td>${fileSize(file.size)}</td><td>${where(file)}</td></tr>`).join('');
+  const open = uploadsOpen(r);
+  const state = open ? 'They can send them from their page. To ask for them in your own email, this goes straight to that part of the page:'
+    : r.video_url ? 'Their page stopped taking them once the video link was saved.'
+      : !r.wants_video ? 'They don’t want a video now (Video wanted is unticked), so their page doesn’t ask for any.'
+        : 'Their page isn’t taking them now.';
+  const mac = checkin ? `Your Mac last checked in ${escapeHtml(savedWhen(checkin, now))}.`
+    : 'Your Mac hasn’t checked in yet: run <code>node commission-sync.mjs setup</code> on it (README, “Your Mac’s sync”).';
+  return `<h2 id="photos">Photos and videos</h2>
+<p>${escapeHtml(state)}</p>
+${open ? `<p class="link">${escapeHtml(pageUrl(env, r))}#photos</p>` : ''}
+${rows ? `<div class="table"><table><thead><tr><th>File</th><th>Size</th><th>Where</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p>Nothing yet.</p>'}
+<p>${r.folder ? `Folder: ${escapeHtml(r.folder)}. ` : ''}${mac}</p>`;
 }
 
 // Where Deliver's email goes from, and its subject: "Subject: Re: Your song for Minnie, from your
@@ -906,9 +940,12 @@ async function act(request, env, url, ctx, identity, now, id) {
       }
       const first = r.status !== 'delivered';
       const updated = { ...r, status: 'delivered', title, lyrics, audio_key: key, video_url: videoUrl || null };
+      // video_at: when the video first went out. Its photos and videos are deleted from the Mac
+      // UPLOAD_KEEP_DAYS after the later of that and the deadline (commission-sync.mjs).
       const statements = [db.prepare(`UPDATE requests SET status = 'delivered', title = ?, lyrics = ?, audio_key = ?, video_url = ?,
+          video_at = CASE WHEN ? IS NULL THEN NULL ELSE COALESCE(video_at, ?) END,
           delivered_at = COALESCE(delivered_at, ?) WHERE id = ? AND status IN ('requested', 'writing', 'delivered')`)
-        .bind(title, lyrics, key, videoUrl || null, at, r.id)];
+        .bind(title, lyrics, key, videoUrl || null, videoUrl || null, at, at, r.id)];
       if (emailing) {
         // Keyed by the form, so a double click sends one email; and only if the song really went
         // out, not when the buyer cancelled in the meantime.
@@ -927,7 +964,7 @@ async function act(request, env, url, ctx, identity, now, id) {
 
     case 'undeliver': {
       const result = await db.prepare(`UPDATE requests SET status = 'writing', title = NULL, lyrics = NULL, audio_key = NULL,
-          video_url = NULL, delivered_at = NULL, reminded_at = NULL, writing_at = COALESCE(writing_at, ?)
+          video_url = NULL, video_at = NULL, delivered_at = NULL, reminded_at = NULL, writing_at = COALESCE(writing_at, ?)
         WHERE id = ? AND status = 'delivered' AND paid_at IS NULL`).bind(at, r.id).run();
       if (result.meta.changes && r.audio_key && env.COMMISSION_FILES) await env.COMMISSION_FILES.delete(r.audio_key);
       return done();
@@ -986,14 +1023,15 @@ async function act(request, env, url, ctx, identity, now, id) {
       if (keys.length && env.COMMISSION_FILES) await env.COMMISSION_FILES.delete(keys);
       const money = await db.prepare(`SELECT (SELECT COUNT(*) FROM payments WHERE request_id = ?)
         + (SELECT COUNT(*) FROM plans WHERE request_id = ?) AS count`).bind(r.id, r.id).first('count');
-      const statements = [db.prepare('DELETE FROM outbox WHERE request_id = ?').bind(r.id)];
+      // Their photos and videos go from storage now, and from the Mac at its next check-in.
+      const statements = [db.prepare('DELETE FROM outbox WHERE request_id = ?').bind(r.id), ...await eraseUploads(env, r.id)];
       if (money) {
         // Payments are money records, so they and the request's number stay, with nothing about
         // the buyer. New tokens nobody has, so the old links are dead.
         statements.push(db.prepare(`UPDATE requests SET token = ?, share_token = ?, status = 'cancelled',
             buyer_name = '', buyer_email = '', email_key = '', recipient = '', relationship = '', occasion = '', names = '', story = '',
             leave_out = '', deadline = NULL, title = NULL, lyrics = NULL, memo_key = NULL, audio_key = NULL, video_url = NULL,
-            admin_note = '', work_notes = NULL, work_lyrics = '', work_saved_at = NULL, final_lyrics = NULL, final_at = NULL, thread_subject = NULL, thread_message_id = NULL, cancelled_at = COALESCE(cancelled_at, ?), cancelled_by = COALESCE(cancelled_by, 'jonathan'),
+            video_at = NULL, folder = NULL, admin_note = '', work_notes = NULL, work_lyrics = '', work_saved_at = NULL, final_lyrics = NULL, final_at = NULL, thread_subject = NULL, thread_message_id = NULL, cancelled_at = COALESCE(cancelled_at, ?), cancelled_by = COALESCE(cancelled_by, 'jonathan'),
             archived_at = COALESCE(archived_at, ?), deleted_at = ? WHERE id = ?`).bind(randomHex(16), randomHex(16), at, at, at, r.id),
           db.prepare("UPDATE payments SET note = '' WHERE request_id = ?").bind(r.id));
       } else {

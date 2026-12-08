@@ -103,6 +103,9 @@ outside the Fridays at The Park app.
   - `commission-email.mjs` — the emails and the outbox they go through
   - `commission-gmail.mjs` — sending Deliver's emails from Jonathan's own Gmail;
     `connect-gmail.mjs` connects it (see "Sending from your Gmail")
+  - `commission-uploads.mjs` — photos and videos for a music video: the buyer's uploads, and
+    `/commission/sync`, which Jonathan's Mac checks in with; `commission-sync.mjs` is the Mac's
+    side (see "Your Mac's sync")
   - `commission-page.mjs` — the buyer's page
   - `commission-migrations/` — the schema of the `songaday-commissions` D1 database
   - `tests/fake-cloudflare.mjs` — fake D1, R2, email and rate-limit bindings and fake Stripe,
@@ -624,7 +627,8 @@ so payments have been real money since then. The real $200 payment that ends ste
 so the first real buyer is the live test (check a monthly plan's webhook deliveries especially).
 Step 5's live-only settings aren't recorded as done. Test requests #1 to #3 (step 8's test-mode
 run) were deleted on 2026-12-05, with their test payments, plans, emails and files, so real
-requests start at #4. Steps 9 and 10 are still to do. While `COMMISSION_REQUESTS` isn't `"open"`, `/commission`
+requests start at #4. Photos and videos for music videos (below) were built on 2026-12-08, with
+migration `0009`. Steps 9 and 10 are still to do. While `COMMISSION_REQUESTS` isn't `"open"`, `/commission`
 goes on to the Bandcamp commission listings, as it always has, so people always have a way to buy
 a song.
 
@@ -689,8 +693,9 @@ their own text stays free of those words; the tests allow that one button and no
    Venmo, PayPal or invoice payments are marked by hand in the admin ("Mark paid").
 6. **Jonathan's summary.** The same cron emails him a summary when there's news: new requests
    (marked when they want a video), deadlines in the next week or at risk, held requests,
-   payments, plans that ended, emails that didn't go out, and what needs a look (paid while
-   cancelled or back in line, paid twice, or a monthly plan with no end set). The cron also
+   payments, plans that ended, emails that didn't go out, photos and videos that came in, and
+   what needs a look (paid while cancelled or back in line, paid twice, a monthly plan with no
+   end set, or photos and videos that have waited more than a day for his Mac). The cron also
    retries the schedule for any plan that has none.
 
 Every email is written to an outbox table first and sent through Cloudflare Email Service when
@@ -723,6 +728,25 @@ fixes it. Why: on 2026-12-03 a delivery email to a Hotmail address was accepted 
 and never seen, most likely filed as junk. Mail from his long-standing address, in a
 conversation the buyer has already replied in, has a better chance.
 
+**Photos and videos for a music video** (since 2026-12-08, migration `0009`). A buyer who ticks
+"I'd like a music video too" gets a paragraph in the got-it email asking for photos and videos
+("people, places, pets, old pictures, short clips"), with an **Add photos and videos** button to
+that section of their page (`/commission/s/<token>#photos`). The section is there while the
+request is in line or delivered and no video link is saved, so a song can go out before its
+video; it closes when a video link is saved (Deliver), when **Video wanted** is unticked (Edit),
+or when the request is cancelled.
+- The page sends each file in 16 MiB pieces, since a request to the site can't be over 100 MB,
+  three files at a time, trying a piece that fails three more times; R2 puts the pieces back
+  together (a multipart upload). The Worker then reads the file's first bytes: photos (JPEG,
+  PNG, HEIC, WebP, GIF, TIFF, AVIF) and videos (MP4, MOV, M4V, WebM, MKV, 3GP, AVI) are kept,
+  anything else is deleted and the page says why. Up to 4 GB a file, and 100 files and 20 GB a
+  song (`UPLOAD_*` in `commission-config.mjs`). `UPLOAD_LIMIT` allows 300 calls a minute per link.
+- The files wait in the private bucket only until Jonathan's Mac takes them, then they're deleted
+  there: see "Your Mac's sync".
+- The admin's request page has a **Photos and videos** section: each file and where it is
+  (waiting for the Mac, on the Mac, deleted), the song's Dropbox folder, when the Mac last
+  checked in, and the upload link, to paste into an email of his own.
+
 ### Where things live
 
 - Requests, payments, monthly plans and the email outbox: the D1 database
@@ -730,6 +754,9 @@ conversation the buyer has already replied in, has a better chance.
   Buyer data lives only there, never in this repo or in logs.
 - Voice memos and delivered songs: the private R2 bucket `songaday-commissions` (bound as
   `COMMISSION_FILES`). No public access; everything goes through the Worker.
+- Photos and videos for music videos: the same bucket, under `uploads/<request id>/`, only until
+  Jonathan's Mac downloads them into the song's Dropbox folder. Their names, sizes and where each
+  one is are in the `uploads` table.
 - Money: Stripe. Refunds and disputes happen in the Stripe Dashboard.
 - How long things are kept (the daily run deletes them; the numbers are in
   `commission-config.mjs`):
@@ -739,10 +766,16 @@ conversation the buyer has already replied in, has a better chance.
     (`CANCELLED_KEEP_DAYS`);
   - an email, sent, failed or never sent: 180 days (`OUTBOX_KEEP_DAYS`), except the ones
     with a place in line for someone still in it;
+  - a photo or video, in the bucket: until the Mac has it (minutes, while the Mac is on). A
+    cancelled request's files that the Mac never took: 10 days after it was cancelled
+    (`UPLOAD_KEEP_DAYS`). A file given up on halfway: 2 days (`UPLOAD_STALE_DAYS`; R2 drops
+    unfinished uploads after 7 days anyway). On the Mac: see "Your Mac's sync". The record of
+    a file: 180 days after it's off the Mac;
   - everything else (delivered songs, answers, payments) until Jonathan deletes it.
 - **Delete for good**, on a request's admin page (with a confirm box), is for someone who asks
   to be forgotten: it deletes their answers, memo, song and emails, and their links stop
-  working. A request with payments stays as a blank money record. It's refused while a monthly
+  working. Their photos and videos go from the bucket at once and from the Mac at its next
+  check-in, with the song's folder if nothing of Jonathan's is in it. A request with payments stays as a blank money record. It's refused while a monthly
   plan is still billing.
 
 ### Changing prices and limits
@@ -768,6 +801,7 @@ Public values are `vars` in `wrangler.jsonc` (the ones marked PLACEHOLDER need r
 | `COMMISSION_FROM_EMAIL`, `COMMISSION_FROM_NAME` | the sender, on a domain onboarded to Email Sending |
 | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | Cloudflare Access for the admin; empty means localhost only, with `COMMISSION_ADMIN_LOCAL` |
 | `COMMISSION_ADMIN_LOCAL` | `yes` in `.dev.vars` only, never in `wrangler.jsonc`: lets the admin open on localhost without Access |
+| `COMMISSION_FOLDERS_FROM` | a UTC date or ISO time: Jonathan's Mac makes a Dropbox folder for each personal request from then on (`"2026-12-08"`, the day it was built). Earlier requests get one only once they have photos or videos. |
 
 Secrets, set with `wrangler secret put <NAME>` (locally, in `.dev.vars`):
 
@@ -779,6 +813,7 @@ Secrets, set with `wrangler secret put <NAME>` (locally, in `.dev.vars`):
 | `COMMISSION_REPLY_TO` | where buyers' replies go: Jonathan's own inbox. A secret for the same reason. |
 | `COMMISSION_NOTIFY_TO` | where the daily summary goes: Jonathan's own inbox. |
 | `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `GMAIL_FROM` | Deliver's emails from Jonathan's Gmail. Set together by `node connect-gmail.mjs` (never by hand); without them those emails go from songs@. |
+| `COMMISSION_SYNC_KEY` | the SHA-256, in hex, of the key Jonathan's Mac uses for `/commission/sync`. Set by `node commission-sync.mjs setup` (never by hand); the key itself is only in the Mac's Keychain. |
 | `TURNSTILE_SECRET_KEY` | already set for Fumble |
 | `ZEFFY_API_KEY` | Zeffy's API key (Zeffy dashboard: Settings, Integrations; set 2026-11-15). `monthly-giving.mjs` reads the last 32 days of payments with it and adds up one charge from each monthly gift still running, for the form in `ZEFFY_CAMPAIGN_ID` (`wrangler.jsonc`). Only `/commission/admin/monthly` shows the total, behind Access; no public page does, and nothing about who gave is kept. Generating a new key in Zeffy stops the old one at once. |
 
@@ -787,7 +822,9 @@ Bandcamp listings; without the database or the Turnstile secret the form is clos
 Stripe key the buyer's page says payments aren't set up yet; without the webhook secret the
 webhook answers 503; without email, or while sending fails for the domain or the account,
 emails wait in the outbox; without Access the admin answers only on localhost with
-`COMMISSION_ADMIN_LOCAL=yes`; with Access but no `ADMIN_EMAILS`, nobody gets in.
+`COMMISSION_ADMIN_LOCAL=yes`; with Access but no `ADMIN_EMAILS`, nobody gets in; without
+`COMMISSION_SYNC_KEY`, `/commission/sync` answers 503 and photos and videos wait in the bucket
+(the summary says so after a day).
 
 ### Setup (Jonathan, once, in this order)
 
@@ -1006,6 +1043,56 @@ and drop `--latest`, or the local payloads won't match the code.
 
 The tests cover all of this with fakes (no network): `SONGADAY_OFFLINE=1 node --test tests/*.test.mjs`.
 
+### Your Mac's sync (Jonathan, once)
+
+The site can't reach into the Mac, so the Mac checks in. `commission-sync.mjs` runs every 5
+minutes while the Mac is on (a LaunchAgent; launchd never starts a pass while the last one is
+still going). Each pass:
+
+1. asks the site what there is, with a key from the Mac's Keychain;
+2. makes a folder for each new personal request in the Personal commissions folder, by the
+   month it came in (New York time) and who it's for, the way the December 2026 ones were made
+   by hand: `Personal_2027/January_2027/Grandma Jo`. The name is the "for" line as typed, without
+   slashes or colons, cut to about 60 characters; a second one the same month gets " 2". A
+   hidden `.songaday-request` file in the folder says which request it is, so the folder can be
+   renamed, or moved to another month, and is still found. Cancelled requests get no folder;
+3. downloads each photo and video that's waiting into the folder's **Photos and videos**
+   subfolder, checks its size, and has the site delete its copy. A file whose name is taken
+   gets " 2";
+4. deletes those files from the Mac 10 days after the later of the deadline and the day the
+   video link was saved; with no deadline, 10 days after the video link. A cancelled request's:
+   10 days after it was cancelled. One whose **Video wanted** was unticked: 10 days after the
+   song was delivered. Nothing goes before then. It deletes only the files it downloaded (listed
+   in `Photos and videos/.songaday-uploads.json`), and only if they're the same size and age as
+   when they came down: a file you've changed is yours, and it's left alone. Dropbox keeps
+   deleted files restorable for a while.
+
+To set it up, first apply the migration and deploy (`wrangler d1 migrations apply
+songaday-commissions --remote`, then `wrangler deploy`). Then, in Terminal, in this folder:
+
+```bash
+node commission-sync.mjs setup --folder "<your Personal commissions folder in Dropbox>"
+```
+
+It makes a new key and keeps it in the Keychain (`songaday-commission-sync`), stores its SHA-256
+on the Worker as `COMMISSION_SYNC_KEY` with wrangler, copies itself to `~/Library/Application
+Support/SongADayCommissions/` and has a LaunchAgent (`net.jonathanmann.songaday-commission-sync`)
+run that copy, so switching this repository's branch can't stop it, and runs a first pass. The
+folder's path is kept only in the LaunchAgent, never in this repository. Its log is
+`~/Library/Logs/SongADayCommissions/sync.log`: one line per folder made, file downloaded or
+deleted, and problem.
+
+- `node commission-sync.mjs status` says whether the LaunchAgent is loaded, what's waiting, and
+  the end of the log.
+- Run setup again after moving to another folder, after updating Node to a new place, or if the
+  log says "The site doesn't know this key". The old key stops working.
+- `node commission-sync.mjs uninstall` stops it and takes its key out of the Keychain. The
+  folders and files stay.
+- A folder made by hand can be tied to its request: put a `.songaday-request` file in it with
+  `{"request": 5, "site": "songaday.studio"}` (the admin's request number).
+- To try it against `wrangler dev`, add `--site http://localhost:8787` to setup (it prints the
+  line for `.dev.vars` and installs no LaunchAgent) and to `run --folder "<a test folder>"`.
+
 ### Left for later
 
 A monthly plan that earns songs is planned but not built. The seam is in place: the download
@@ -1013,7 +1100,8 @@ and the pay options depend on `paid_at`, not the request's status, so a song pai
 delivery needs no special case; `payments.kind` has no CHECK, so a new kind needs no table
 rebuild; webhooks dispatch on `metadata.plan`; and making a request is one function,
 `createRequest(env, answers)`. Also not built: releasing a song as that day's Song A Day
-(the admin tags it PUBLIC OK), video files beyond a link, refunds in the admin, song files over
+(the admin tags it PUBLIC OK), the finished video on the site (it's still a link), taking a
+photo back from the buyer's page (they email), refunds in the admin, song files over
 30 MB, recording the voice memo in the browser, invoices for business buyers (Checkout's
 `invoice_creation` costs a fee per invoice, so it's Jonathan's call), and a confirm-your-email
 step (the flood hold covers a burst of fakes; a confirm step would cost real buyers their place

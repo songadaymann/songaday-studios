@@ -24,6 +24,7 @@ import {
   SESSION_ID, StripeError, createCheckout, ensurePlanSchedule, handleStripeWebhook, paymentProblem, settleCheckoutSession, stopPlan, stripe
 } from './commission-stripe.mjs';
 import { handleAdmin } from './commission-admin.mjs';
+import { SYNC_PATH, UPLOAD_PATH, eraseUploads, forgetUploads, handleSync, handleUploads, receivedUploads, uploadsOpen } from './commission-uploads.mjs';
 import { BARE_PUBLIC_PAGE, BARE_SONG_SHELL, fillPublicPage, fillShell, messagePage, renderSharePage, renderSongPage } from './commission-page.mjs';
 
 export const COMMISSIONS_DATABASE = 'songaday-commissions';
@@ -295,13 +296,14 @@ const stripeReady = (env) => Boolean(env.STRIPE_SECRET_KEY);
 
 async function songPage(request, env, url, r, { status = 200, error = '', choice = null } = {}) {
   const db = env.COMMISSIONS_DB;
-  const [{ results: payments }, { results: plans }] = await Promise.all([
+  const [{ results: payments }, { results: plans }, uploads] = await Promise.all([
     db.prepare('SELECT * FROM payments WHERE request_id = ? ORDER BY id').bind(r.id).all(),
-    db.prepare('SELECT * FROM plans WHERE request_id = ? ORDER BY started_at').bind(r.id).all()
+    db.prepare('SELECT * FROM plans WHERE request_id = ? ORDER BY started_at').bind(r.id).all(),
+    uploadsOpen(r) ? receivedUploads(db, r.id) : null
   ]);
   const position = ['requested', 'writing'].includes(r.status) ? await placeInLine(db, r.id) : null;
   const content = renderSongPage(r, {
-    payments, plans, position, error, choice, stripeReady: stripeReady(env),
+    payments, plans, position, error, choice, uploads, stripeReady: stripeReady(env),
     isNew: url.searchParams.has('new'),
     pending: url.searchParams.has('pending') && !r.paid_at
   });
@@ -493,6 +495,15 @@ export async function handleCommission(request, env, url, ctx) {
     if (method === 'POST') return handleStripeWebhook(request, env, ctx);
     return new Response(null, { status: 405, headers: { Allow: 'POST' } });
   }
+  // Jonathan's Mac, fetching photos and videos (commission-uploads.mjs, commission-sync.mjs).
+  const sync = SYNC_PATH.exec(pathname);
+  if (sync) return handleSync(request, env, url, sync[1], sync[2], sync[3]);
+  const upload = UPLOAD_PATH.exec(pathname);
+  if (upload) {
+    const r = env.COMMISSIONS_DB ? await loadByToken(env.COMMISSIONS_DB, upload[1]) : null;
+    if (!r) return new Response(JSON.stringify({ error: 'That page isn’t here.' }), { status: 404, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
+    return handleUploads(request, env, r, upload[2], upload[3]);
+  }
   const buyer = BUYER_PATH.exec(pathname);
   if (buyer) return buyerRoute(request, env, url, ctx, buyer[1], buyer[2]);
   const shared = SHARE_PATH.exec(pathname);
@@ -593,23 +604,28 @@ async function forget(env, now) {
 
   // Payments are money records, so a request with any stays (Delete for good in the admin
   // clears its answers).
-  const { results: gone } = await db.prepare(`SELECT id, memo_key, audio_key FROM requests r WHERE status = 'cancelled'
+  const { results: gone } = await db.prepare(`SELECT id, memo_key, audio_key,
+      EXISTS (SELECT 1 FROM uploads WHERE request_id = r.id) AS has_uploads FROM requests r WHERE status = 'cancelled'
     AND cancelled_at < ? AND NOT EXISTS (SELECT 1 FROM payments WHERE request_id = r.id)
     AND NOT EXISTS (SELECT 1 FROM plans WHERE request_id = r.id) LIMIT ?`).bind(daysAgo(CANCELLED_KEEP_DAYS), RETENTION_BATCH).all();
   if (gone.length) {
     const keys = gone.flatMap((row) => [row.memo_key, row.audio_key]).filter(Boolean);
     if (keys.length && files) await files.delete(keys);
-    await db.batch(gone.flatMap((row) => [
+    // Photos and videos still on the Mac are erased there at its next check-in.
+    const uploads = await Promise.all(gone.map((row) => row.has_uploads ? eraseUploads(env, row.id) : []));
+    await db.batch(gone.flatMap((row, index) => [
+      ...uploads[index],
       db.prepare('DELETE FROM outbox WHERE request_id = ?').bind(row.id),
       db.prepare("DELETE FROM requests WHERE id = ? AND status = 'cancelled'").bind(row.id)
     ]));
   }
+  const uploads = await forgetUploads(env, now, OUTBOX_KEEP_DAYS);
 
   const keepAfter = daysAgo(OUTBOX_KEEP_DAYS);
   await db.prepare(`DELETE FROM outbox WHERE (sent_at < ? OR failed_at < ? OR (sent_at IS NULL AND created_at < ?))
     AND NOT (sent_at IS NOT NULL AND position IS NOT NULL AND request_id IN (SELECT id FROM requests WHERE ${IN_LINE}))`)
     .bind(keepAfter, keepAfter, keepAfter).run();
-  return memos.length + gone.length;
+  return memos.length + gone.length + uploads;
 }
 
 // Jonathan's summary email, when something happened since the last one, or null.
@@ -621,7 +637,8 @@ async function dailySummary(env, now, today) {
   const runStart = now.toISOString();
   const all = async (sql, ...args) => (await db.prepare(sql).bind(...args).all()).results;
   const hourAgo = new Date(now.getTime() - 3_600_000).toISOString();
-  const [fresh, deadlines, payments, ended, inLine, unpaid, stuck, failed, notDelivered, twice, unended, overpaid, held] = await Promise.all([
+  const dayAgo = new Date(now.getTime() - 86_400_000).toISOString();
+  const [fresh, deadlines, payments, ended, inLine, unpaid, stuck, failed, notDelivered, twice, unended, overpaid, held, sent, waiting] = await Promise.all([
     all('SELECT id, kind, occasion, deadline, buyer_name, wants_video FROM requests WHERE requested_at > ? ORDER BY id', since),
     deadlineWatch(db, today),
     all('SELECT amount_cents FROM payments WHERE paid_at > ?', since),
@@ -642,10 +659,14 @@ async function dailySummary(env, now, today) {
     // Plans that nothing will end, which the check above couldn't fix: these bill every month.
     all(`SELECT request_id AS id FROM plans WHERE status = 'active' AND schedule_id IS NULL AND started_at < ?`, hourAgo),
     all(`SELECT p.request_id AS id FROM plans p WHERE (SELECT COUNT(*) FROM payments WHERE subscription_id = p.subscription_id) > p.months`),
-    db.prepare("SELECT COUNT(*) AS count FROM requests WHERE status = 'held'").first('count')
+    db.prepare("SELECT COUNT(*) AS count FROM requests WHERE status = 'held'").first('count'),
+    // Photos and videos for music videos: what came in, and what the Mac hasn't taken in a day.
+    all(`SELECT request_id AS id, COUNT(*) AS files FROM uploads WHERE state IN ('ready', 'pulled') AND uploaded_at > ?
+      GROUP BY request_id ORDER BY request_id`, since),
+    db.prepare("SELECT COUNT(*) AS count FROM uploads WHERE state = 'ready' AND uploaded_at < ?").bind(dayAgo).first('count')
   ]);
   const news = fresh.length + deadlines.length + payments.length + ended.length + stuck.count + failed + notDelivered.length
-    + twice.length + unended.length + overpaid.length + held;
+    + twice.length + unended.length + overpaid.length + held + sent.length + waiting;
   if (!news) return null;
   const paidSum = payments.reduce((sum, payment) => sum + payment.amount_cents, 0);
   const finished = ended.filter((plan) => plan.status === 'finished').length;
@@ -659,7 +680,8 @@ async function dailySummary(env, now, today) {
     `Delivered, not paid: ${unpaid}`,
     `Paid since the last summary: ${payments.length} payment${payments.length === 1 ? '' : 's'}, ${dollars(paidSum)}`,
     `Monthly plans finished: ${finished} · stopped early: ${ended.length - finished}`,
-    `Emails that haven't gone out: ${stuck.count} · failed: ${failed}`
+    `Emails that haven't gone out: ${stuck.count} · failed: ${failed}`,
+    ...(sent.length ? [`Photos and videos sent for music videos: ${sent.map((row) => `#${row.id}: ${row.files}`).join(' · ')}`] : [])
   ];
   const look = [
     // Deliver's emails go from his Gmail, and wait while Google won't take them.
@@ -667,7 +689,9 @@ async function dailySummary(env, now, today) {
     ...notDelivered.map((row) => `#${row.id} was paid ${row.status === 'cancelled' ? 'after it was cancelled' : 'while it was back in line'}`),
     ...twice.map((row) => `#${row.id} was paid twice`),
     ...unended.map((row) => `#${row.id} has a monthly plan with no end set`),
-    ...overpaid.map((row) => `#${row.id} has a monthly plan with more payments than months`)
+    ...overpaid.map((row) => `#${row.id} has a monthly plan with more payments than months`),
+    // The Mac takes them within minutes when it's on, so a day means it's off or the script stopped.
+    ...(waiting ? [`${waiting} photo${waiting === 1 ? ' or video has' : 's and videos have'} waited more than a day for your Mac (node commission-sync.mjs status)`] : [])
   ];
   if (look.length) lines.push(`Needs a look: ${look.join(' · ')}`);
   return queueEmail(env, 'summary', null, {
