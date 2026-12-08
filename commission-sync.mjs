@@ -385,8 +385,31 @@ async function withLock(work) {
   }
 }
 
-async function runPass(site, folder) {
+// The folder must be there and readable: a pass that couldn't see the folders it made would
+// make them again. macOS can refuse a background job a folder it lets Terminal into.
+async function checkFolder(folder) {
   if (!folder || !(await stat(folder).catch(() => null))?.isDirectory()) fail(`${stamp()} The folder isn’t there: ${folder ?? '(none given)'}`);
+  try {
+    await readdir(folder);
+  } catch (error) {
+    fail(`${stamp()} Can’t read the folder (${error.code ?? error.message}): ${folder}. If macOS is stopping it, give node Full Disk Access (System Settings, Privacy & Security).`);
+  }
+}
+
+function report(done) {
+  const lines = [
+    ...done.made.map((line) => `made folder ${line}`), ...done.linked.map((line) => `folder ${line}`),
+    ...done.pulled.map((line) => `downloaded ${line}`), ...done.deleted.map((line) => `deleted ${line}`),
+    ...done.kept.map((line) => `left ${line}`), ...done.errors.map((line) => `problem: ${line}`)
+  ];
+  for (const line of lines) console.log(`${stamp()} ${line}`);
+}
+
+const syncProblem = (error) => error.status === 401 ? 'The site doesn’t know this key: run setup again.'
+  : error.status === 503 ? 'The site’s sync isn’t set up (COMMISSION_SYNC_KEY).' : error.message;
+
+async function runPass(site, folder) {
+  await checkFolder(folder);
   let token;
   try {
     token = await readToken(site);
@@ -400,24 +423,17 @@ async function runPass(site, folder) {
     // A Mac that's on with no network is the normal case: say nothing about it.
     if (error instanceof TypeError && /fetch failed/i.test(error.message)) return null;
     if (!(error instanceof SyncError)) fail(`${stamp()} ${error.message}`);
-    fail(`${stamp()} ${error.status === 401 ? 'The site doesn’t know this key: run setup again.' : error.status === 503 ? 'The site’s sync isn’t set up (COMMISSION_SYNC_KEY).' : error.message}`);
+    fail(`${stamp()} ${syncProblem(error)}`);
   }
-  if (!done) return null;
-  const lines = [
-    ...done.made.map((line) => `made folder ${line}`), ...done.linked.map((line) => `folder ${line}`),
-    ...done.pulled.map((line) => `downloaded ${line}`), ...done.deleted.map((line) => `deleted ${line}`),
-    ...done.kept.map((line) => `left ${line}`), ...done.errors.map((line) => `problem: ${line}`)
-  ];
-  for (const line of lines) console.log(`${stamp()} ${line}`);
+  if (done) report(done);
   return done;
 }
 
 async function setup(args) {
   const site = (option(args, 'site') ?? DEFAULT_SITE).replace(/\/+$/, '');
   const folder = option(args, 'folder') && path.resolve(option(args, 'folder'));
-  if (!folder || !(await stat(folder).catch(() => null))?.isDirectory()) {
-    fail('Usage: node commission-sync.mjs setup --folder "<the Personal folder>" [--site https://songaday.studio]');
-  }
+  if (!folder) fail('Usage: node commission-sync.mjs setup --folder "<the Personal folder>" [--site https://songaday.studio]');
+  await checkFolder(folder);
   const local = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(site);
   const token = randomBytes(32).toString('base64url');
   const hash = createHash('sha256').update(token).digest('hex');
@@ -429,10 +445,28 @@ async function setup(args) {
     console.log(`Then run a pass by hand: node commission-sync.mjs run --site ${site} --folder "${folder}"`);
     return;
   }
+  // An earlier LaunchAgent would be using the key this replaces: it stops first.
+  await launchctl('bootout', `${domain()}/${LABEL}`);
   // Only the key's SHA-256 goes to the Worker, through wrangler's standard input.
   const wrangler = spawn('npx', ['wrangler', 'secret', 'bulk'], { cwd: fileURLToPath(new URL('.', import.meta.url)), stdio: ['pipe', 'inherit', 'inherit'] });
   wrangler.stdin.end(JSON.stringify({ COMMISSION_SYNC_KEY: hash }));
   if (await new Promise((resolve) => wrangler.on('close', resolve)) !== 0) fail('wrangler couldn’t store the key. Run "npx wrangler login", then this again.');
+
+  // The first pass, before the LaunchAgent: a new secret takes a few seconds to reach the Worker.
+  console.log('First pass (waiting for the site to take the new key)…');
+  let done = null;
+  for (let attempt = 1; !done; attempt++) {
+    try {
+      done = await withLock(() => syncPass({ site, folder, token }));
+      if (!done) fail('Another pass is running. Wait for it, then run setup again.');
+    } catch (error) {
+      if (!(error instanceof SyncError) || ![401, 503].includes(error.status) || attempt === 20) fail(`${stamp()} ${error instanceof SyncError ? syncProblem(error) : error.message}`);
+      await new Promise((resolve) => { setTimeout(resolve, 3000); });
+    }
+  }
+  report(done);
+  console.log(`First pass: ${done.made.length} folders made, ${done.pulled.length} files downloaded.`);
+
   // The LaunchAgent runs a copy, so a branch without this file can't break it.
   await mkdir(SUPPORT, { recursive: true });
   await mkdir(LOGS, { recursive: true });
@@ -444,11 +478,6 @@ async function setup(args) {
   const loaded = await launchctl('bootstrap', domain(), PLIST);
   if (loaded instanceof Error) fail(`launchctl couldn’t load ${PLIST}: ${loaded.stderr?.trim() || loaded.message}`);
   console.log(`It checks in every 5 minutes while this Mac is on. Its log: ${path.join(LOGS, 'sync.log')}`);
-  // The LaunchAgent's own first run (RunAtLoad) may be under way; if so, this one leaves it be.
-  await new Promise((resolve) => { setTimeout(resolve, 3000); });
-  const done = await runPass(site, folder);
-  if (done) console.log(`First pass: ${done.made.length} folders made, ${done.pulled.length} files downloaded.`);
-  else console.log('The LaunchAgent is on its first pass already: see the log, or node commission-sync.mjs status.');
 }
 
 async function status(args) {

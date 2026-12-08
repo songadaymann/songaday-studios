@@ -627,8 +627,9 @@ so payments have been real money since then. The real $200 payment that ends ste
 so the first real buyer is the live test (check a monthly plan's webhook deliveries especially).
 Step 5's live-only settings aren't recorded as done. Test requests #1 to #3 (step 8's test-mode
 run) were deleted on 2026-12-05, with their test payments, plans, emails and files, so real
-requests start at #4. Photos and videos for music videos (below) were built on 2026-12-08, with
-migration `0009`. Steps 9 and 10 are still to do. While `COMMISSION_REQUESTS` isn't `"open"`, `/commission`
+requests start at #4. Photos and videos for music videos (below) went live on 2026-12-08:
+migration `0009` applied, deployed, and Jonathan's Mac set up to fetch them. Steps 9 and 10 are
+still to do. While `COMMISSION_REQUESTS` isn't `"open"`, `/commission`
 goes on to the Bandcamp commission listings, as it always has, so people always have a way to buy
 a song.
 
@@ -1077,7 +1078,8 @@ node commission-sync.mjs setup --folder "<your Personal commissions folder in Dr
 It makes a new key and keeps it in the Keychain (`songaday-commission-sync`), stores its SHA-256
 on the Worker as `COMMISSION_SYNC_KEY` with wrangler, copies itself to `~/Library/Application
 Support/SongADayCommissions/` and has a LaunchAgent (`net.jonathanmann.songaday-commission-sync`)
-run that copy, so switching this repository's branch can't stop it, and runs a first pass. The
+run that copy, so switching this repository's branch can't stop it. It runs a first pass itself
+before starting the LaunchAgent, waiting the few seconds a new key takes to reach the site. The
 folder's path is kept only in the LaunchAgent, never in this repository. Its log is
 `~/Library/Logs/SongADayCommissions/sync.log`: one line per folder made, file downloaded or
 deleted, and problem.
