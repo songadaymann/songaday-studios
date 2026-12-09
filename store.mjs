@@ -5,6 +5,7 @@ import {stripe} from './commission-stripe.mjs';
 import {accessIdentity} from './commission-admin.mjs';
 import {escapeHtml} from './fumble-page.mjs';
 import {handlePatron,patronReady,patronPercent,patronPrice} from './patron-discounts.mjs';
+const LITTLE_PINK_MEN_ORIGIN = 'https://littlepinkmen.com';
 const TOKEN=/^[a-f0-9]{32}$/;
 const now=()=>Math.floor(Date.now()/1000);
 const id=()=>[...crypto.getRandomValues(new Uint8Array(16))].map(n=>n.toString(16).padStart(2,'0')).join('');
@@ -48,12 +49,13 @@ const load=(env,token)=>env.COMMISSIONS_DB.prepare('SELECT * FROM store_orders W
 const addressOf=r=>({line1:r.addressLine1,line2:r.addressLine2,city:r.city,state:r.state,postal_code:r.postCode,country:r.country});
 export function checkoutParams(env,row,p,customer){
  const r=JSON.parse(row.recipient_json);
+ const storeUrl=p.storefront==='littlepinkmen' ? LITTLE_PINK_MEN_ORIGIN+'/posters.html' : env.SITE_ORIGIN+'/store/muscle/';
  return {mode:'payment',customer,client_reference_id:row.id,automatic_tax:{enabled:true},billing_address_collection:'required',
   line_items:[{quantity:1,price_data:{currency:'usd',unit_amount:row.price_cents-(row.discount_cents??0),tax_behavior:'exclusive',product_data:{tax_code:'txcd_99999999',name:`MUSCLE #${String(p.figure).padStart(3,'0')} ${p.name}`,description:`${p.size.replace('x',' × ')} inches · ${p.frame==='none'?'Unframed':p.frame+' wooden frame, ready to hang'}${row.discount_percent?' · '+row.discount_percent+'% monthly patron discount applied':''}`,images:[p.image]}}}],
   shipping_options:[{shipping_rate_data:{display_name:'Shipping',type:'fixed_amount',fixed_amount:{amount:row.shipping_cents,currency:'usd'},tax_behavior:'exclusive'}}],
   payment_intent_data:{receipt_email:r.email,metadata:{store_order_id:row.id}},metadata:{store_order_id:row.id},
   custom_text:{submit:{message:`Ships to ${r.firstName} ${r.lastName}, ${r.addressLine1}, ${r.city}, ${r.state} ${r.postCode}. Return to the store to change the shipping address.`}},
-  success_url:`${env.SITE_ORIGIN}/store/muscle/?order=${row.id}`,cancel_url:`${env.SITE_ORIGIN}/store/muscle/?figure=${p.figure}&size=${p.size}&frame=${p.frame}`,
+  success_url:`${storeUrl}?order=${row.id}`,cancel_url:`${storeUrl}?figure=${p.figure}&size=${p.size}&frame=${p.frame}`,
   expires_at:row.expires_at};
 }
 export async function createStoreCheckout(env,row){
@@ -106,7 +108,7 @@ export async function fulfillStoreOrder(env,token){
    await env.COMMISSIONS_DB.prepare("UPDATE store_orders SET status='manual_review',error_code='payment_review',updated_at=? WHERE id=?").bind(now(),token).run();return;
   }
   submitted=true;
-  const order=await gelato(env,'orders',{orderType:'order',orderReferenceId:'studio-'+row.id,customerReferenceId:'studio-store',currency:'USD',shipmentMethodUid:row.shipping_method,shippingAddress:JSON.parse(row.recipient_json),items:[{itemReferenceId:'poster',productUid:p.productUid,quantity:1,files:[{type:'default',url:p.pdf}]}],metadata:[{key:'source',value:'songaday.studio/store'}]});
+  const order=await gelato(env,'orders',{orderType:'order',orderReferenceId:'studio-'+row.id,customerReferenceId:'studio-store',currency:'USD',shipmentMethodUid:row.shipping_method,shippingAddress:JSON.parse(row.recipient_json),items:[{itemReferenceId:'poster',productUid:p.productUid,quantity:1,files:[{type:'default',url:p.pdf}]}],metadata:[{key:'source',value:p.storefront==='littlepinkmen'?'littlepinkmen.com/posters':'songaday.studio/store'}]});
   await saveGelato(env,row,order);
  }catch(error){
   // Even a timeout may have created an order. Only a rejected 429 can safely retry.
@@ -120,9 +122,30 @@ export async function runStoreOrders(env){
  // Expired, unpaid quotes retain no customer address. Paid order records remain private.
  await env.COMMISSIONS_DB.prepare("UPDATE store_orders SET recipient_json='{}',status='expired',checkout_url=NULL,updated_at=? WHERE status='quoted' AND expires_at<?").bind(now(),now()-86400).run();
 }
-export async function handleStore(request,env,url){
+function orderBelongsToStorefront(row, storefront) {
+ return row && (JSON.parse(row.product_json || '{}').storefront || 'studio') === storefront;
+}
+
+export async function handleLittlePinkMenStore(request, env) {
+ const url = new URL(request.url);
+ if (url.origin !== LITTLE_PINK_MEN_ORIGIN) return reply({error:'Unknown storefront.'}, 404);
+ if (url.pathname === '/store/catalog' && request.method === 'GET') {
+  return reply({
+   figures: catalog,
+   sizes: config.sizes,
+   variants: config.variants.map(({id, size, frame, priceCents}) => ({id, size, frame, priceCents})),
+   checkoutEnabled: storeReady(env),
+  });
+ }
+ if (!['/store/quote','/store/checkout'].includes(url.pathname) && !/^\/store\/order\/[a-f0-9]{32}$/.test(url.pathname)) {
+  return reply({error:'Unknown store endpoint.'}, 404);
+ }
+ return (await handleStore(request, env, url, 'littlepinkmen')) ?? reply({error:'Unknown store endpoint.'}, 404);
+}
+
+export async function handleStore(request,env,url,storefront='studio'){
  const path=url.pathname;
- const patron=await handlePatron(request,env,url);if(patron)return patron;
+ if(storefront==='studio'){const patron=await handlePatron(request,env,url);if(patron)return patron;}
  if(path==='/store/config')return reply({checkoutEnabled:storeReady(env),patronDiscountPercent:patronReady(env)?patronPercent(env):0});
  const admin=path==='/commission/admin/store';
  if(admin){
@@ -132,12 +155,13 @@ export async function handleStore(request,env,url){
  }
  const match=/^\/store\/order\/([a-f0-9]{32})$/.exec(path);
  if(match&&request.method==='GET'){
-  const row=await load(env,match[1]);if(!row)return reply({error:'Order not found.'},404);
+  const row=await load(env,match[1]);if(!orderBelongsToStorefront(row, storefront))return reply({error:'Order not found.'},404);
   return reply({figure:row.figure,variant:row.variant,status:row.status,paid:!!row.payment_intent,tracking:JSON.parse(row.tracking_json)});
  }
  if(!['/store/quote','/store/checkout'].includes(path))return null;
+ const origin=storefront==='littlepinkmen'?LITTLE_PINK_MEN_ORIGIN:env.SITE_ORIGIN;
  if(request.method!=='POST')return reply({error:'Use POST.'},405);
- if(request.headers.get('Origin')!==url.origin||url.origin!==env.SITE_ORIGIN)return reply({error:'Please reload the store.'},403);
+ if(request.headers.get('Origin')!==url.origin||url.origin!==origin)return reply({error:'Please reload the store.'},403);
  if(!storeReady(env))return reply({error:'Purchasing opens soon.'},503);
  if(env.STORE_LIMIT&&!((await env.STORE_LIMIT.limit({key:request.headers.get('CF-Connecting-IP')??'unknown'})).success))return reply({error:'Please wait a minute and try again.'},429);
  let requestToken=null;
@@ -146,17 +170,18 @@ export async function handleStore(request,env,url){
   requestToken=data.token;
   if(path==='/store/quote'){
    const p=product(data.figure,data.variant),r=recipient(data.recipient),token=id();
+   if(storefront==='littlepinkmen')p.storefront=storefront;
    const discount=await patronPrice(request,env,r.email,p.priceCents);
    const q=await quoteOrder(env,p,r,token);
    await env.COMMISSIONS_DB.prepare('INSERT INTO store_orders(id,figure,variant,price_cents,shipping_cents,recipient_json,shipping_method,expires_at,created_at,updated_at,product_json,discount_cents,discount_percent,patron_email_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(token,p.figure,p.id,p.priceCents,q.shipping,JSON.stringify(r),q.method,now()+2700,now(),now(),JSON.stringify(p),discount.discountCents,discount.discountPercent,discount.patronEmailHash).run();
    return reply({token,priceCents:p.priceCents-discount.discountCents,originalPriceCents:p.priceCents,discountCents:discount.discountCents,discountPercent:discount.discountPercent,shippingCents:q.shipping,shippingName:q.methodName,minDays:q.minDays,maxDays:q.maxDays});
   }
   if(!TOKEN.test(data.token??''))throw Error('quote_expired');
-  const row=await load(env,data.token);if(!row)throw Error('quote_expired');
+  const row=await load(env,data.token);if(!orderBelongsToStorefront(row, storefront))throw Error('quote_expired');
   return reply({url:await createStoreCheckout(env,row)});
  }catch(error){
   console.log('store request failed',path,error?.status??error?.name??'error',error?.code??'');
-  if(path==='/store/checkout'&&TOKEN.test(requestToken??''))await env.COMMISSIONS_DB.prepare('UPDATE store_orders SET error_code=? WHERE id=?').bind(String(error?.code??error?.name??'checkout_error').slice(0,80),requestToken).run();
+  if(path==='/store/checkout'&&TOKEN.test(requestToken??'')&&orderBelongsToStorefront(await load(env,requestToken),storefront))await env.COMMISSIONS_DB.prepare('UPDATE store_orders SET error_code=? WHERE id=?').bind(String(error?.code??error?.name??'checkout_error').slice(0,80),requestToken).run();
   const messages={invalid_product:'Please choose a figure and available size/frame.',invalid_address:'Check your US shipping address, email and phone number.',quote_expired:'Your quote expired. Please get a new shipping quote.',unavailable:'That option cannot ship to this address right now.',membership_unavailable:'We couldn’t check your patron discount. Please try again before checking out.'};
   return reply({error:messages[error.message]??'Unable to prepare checkout right now. Please try again.'},error.message in messages?400:502);
  }
