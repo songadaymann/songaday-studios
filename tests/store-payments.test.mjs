@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createHmac} from 'node:crypto';
 import {fakeD1} from './fake-cloudflare.mjs';
-import {handleStore,product,createStoreCheckout,settleStoreCheckout,fulfillStoreOrder,runStoreOrders} from '../store.mjs';
+import {handleLittlePinkMenStore,handleStore,product,createStoreCheckout,settleStoreCheckout,fulfillStoreOrder,runStoreOrders} from '../store.mjs';
 import {handleStripeWebhook} from '../commission-stripe.mjs';
 const sql=(await Promise.all(['0001_commissions.sql','0002_store.sql','0003_store_snapshot.sql','0004_patron_discounts.sql'].map(f=>readFile(new URL('../commission-migrations/'+f,import.meta.url),'utf8')))).join('\n');
 const address={firstName:'Sample',lastName:'Buyer',addressLine1:'451 Clarkson Ave',addressLine2:'',city:'Brooklyn',state:'NY',postCode:'11203',country:'US',email:'sample@example.com',phone:'2125550100'};
@@ -84,4 +84,38 @@ test('public status contains no recipient data; store admin fails closed',()=>wi
  const q=await ready(s),url=new URL('https://songaday.studio/store/order/'+q.token);const response=await handleStore(new Request(url),s.env,url);const data=await response.json();assert.equal(data.recipient_json,undefined);assert.equal(data.email,undefined);assert.equal(data.checkout_url,undefined);
  const admin=new URL('https://songaday.studio/commission/admin/store');assert.equal((await handleStore(new Request(admin),s.env,admin)).status,401);
  await runStoreOrders(s.env);
+}));
+
+test('Little Pink Men uses the shared catalog, returns to its own storefront, and fulfills once',()=>withSetup(async s=>{
+ const base='https://littlepinkmen.com';
+ const send=(path,data,origin=base)=>handleLittlePinkMenStore(new Request(base+'/store/'+path,data?{
+  method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+  body:JSON.stringify(data),
+ }:undefined),s.env);
+ const catalog=await (await send('catalog')).json();
+ assert.equal(catalog.checkoutEnabled,true);
+ assert.equal(catalog.figures.length,236);
+ assert.equal(catalog.variants[0].productUid,undefined);
+ const input={figure:15,variant:'12x16-unframed',recipient:address,storefront:'studio'};
+ assert.equal((await send('quote',input,'https://other.example')).status,403);
+ const quote=await send('quote',input);
+ assert.equal(quote.status,200);
+ const {token}=await quote.json();
+ const foreignUrl=new URL('https://songaday.studio/store/order/'+token);
+ assert.equal((await handleStore(new Request(foreignUrl),s.env,foreignUrl)).status,404);
+ const checkout=await send('checkout',{token});
+ assert.equal(checkout.status,200);
+ const form=new URLSearchParams(s.calls.find(c=>new URL(c.url).pathname==='/v1/checkout/sessions').body);
+ assert.equal(form.get('success_url'),base+'/posters.html?order='+token);
+ assert.equal(form.get('cancel_url'),base+'/posters.html?figure=15&size=12x16&frame=none');
+ await settleStoreCheckout(s.env,paid(token));
+ await settleStoreCheckout(s.env,paid(token));
+ const creates=s.calls.filter(c=>new URL(c.url).pathname==='/v4/orders');
+ assert.equal(creates.length,1);
+ const payload=JSON.parse(creates[0].body);
+ assert.match(payload.items[0].files[0].url,/\/12x16\/015.pdf$/);
+ assert.deepEqual(payload.metadata,[{key:'source',value:'littlepinkmen.com/posters'}]);
+ const order=await (await send('order/'+token)).json();
+ assert.equal(order.paid,true);
+ assert.equal(order.recipient_json,undefined);
 }));

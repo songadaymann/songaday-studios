@@ -9,6 +9,7 @@ import {promisify} from 'node:util';
 import {albumProblems,albumYear,parseBandcampMusic,renderAlbums,shelveAlbums} from '../store-albums.mjs';
 import {productProblems,renderStore} from '../store-products.mjs';
 import worker from '../worker.mjs';
+import { checkoutParams, product } from '../store.mjs';
 const read = async p => JSON.parse(await readFile(new URL('../store/'+p,import.meta.url),'utf8'));
 test('every figure has exactly one original-color preview and no dashboard links',async()=>{
  const rows=await read('catalog.json');assert.equal(rows.length,236);assert.equal(new Set(rows.map(f=>f.id)).size,236);
@@ -25,8 +26,9 @@ test('old figure links and Stripe return links land on the poster page, with the
   const response=await worker.fetch(new Request('https://songaday.studio'+from),{},{});
   assert.equal(response.status,302,from);assert.equal(response.headers.get('Location'),to,from);
  }
- const source=await readFile(new URL('../store.mjs',import.meta.url),'utf8');
- assert.match(source,/success_url:`\$\{env\.SITE_ORIGIN\}\/store\/muscle\/\?order=/);assert.match(source,/cancel_url:`\$\{env\.SITE_ORIGIN\}\/store\/muscle\/\?figure=/);
+ const checkout=checkoutParams({SITE_ORIGIN:'https://songaday.studio'},{id:order,recipient_json:'{}'},product(15,'12x16-unframed'),'cus_fixture');
+ assert.equal(checkout.success_url,'https://songaday.studio/store/muscle/?order='+order);
+ assert.equal(checkout.cancel_url,'https://songaday.studio/store/muscle/?figure=15&size=12x16&frame=none');
 });
 
 test('the album snapshot has every Song A Day year, newest first, then the other releases',async()=>{

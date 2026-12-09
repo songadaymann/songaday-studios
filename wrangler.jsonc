@@ -155,5 +155,5 @@
       "custom_domain": true
     }
   ],
-  "main": "worker.mjs"
+  "main": "worker-entrypoints.mjs"
 }
