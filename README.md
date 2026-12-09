@@ -629,7 +629,8 @@ Step 5's live-only settings aren't recorded as done. Test requests #1 to #3 (ste
 run) were deleted on 2026-12-05, with their test payments, plans, emails and files, so real
 requests start at #4. Photos and videos for music videos (below) went live on 2026-12-08:
 migration `0009` applied, deployed, and Jonathan's Mac set up to fetch them. The Spam button
-(below) was built on 2026-12-09 with migration `0010`, which isn't applied or deployed yet.
+(below) went live on 2026-12-09: migration `0010` applied, deployed, and the Mac's copy of the
+sync script updated.
 Steps 9 and 10 are still to do. While `COMMISSION_REQUESTS` isn't `"open"`, `/commission`
 goes on to the Bandcamp commission listings, as it always has, so people always have a way to buy
 a song.
