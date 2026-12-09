@@ -80,6 +80,27 @@ test('an uncertain submission with no match stays pending instead of resubmittin
 test('a refunded payment goes to manual review without printing',()=>withSetup(async s=>{
  const q=await ready(s);s.setBehavior('refunded');await settleStoreCheckout(s.env,paid(q.token));assert.equal(s.db.rows('store_orders')[0].status,'manual_review');assert.equal(s.created.size,0);
 }));
+test('Gelato orders keep syncing through transit until delivery and retain the carrier link',()=>withSetup(async s=>{
+ const {token}=await ready(s);
+ await settleStoreCheckout(s.env,paid(token));
+ const order=s.created.get('gelato_fixture');
+ const packages=[{trackingCode:'parcel-1',trackingUrl:'https://example.com/parcel-1'}];
+ order.fulfillmentStatus='shipped';
+ order.shipment={packages};
+ await runStoreOrders(s.env);
+ order.fulfillmentStatus='in_transit';
+ delete order.shipment;
+ await runStoreOrders(s.env);
+ assert.equal(s.db.rows('store_orders')[0].status,'in_transit');
+ order.fulfillmentStatus='delivered';
+ await runStoreOrders(s.env);
+ const row=s.db.rows('store_orders')[0];
+ assert.equal(row.status,'delivered');
+ assert.deepEqual(JSON.parse(row.tracking_json),[{code:'parcel-1',url:'https://example.com/parcel-1'}]);
+ const calls=s.calls.length;
+ await runStoreOrders(s.env);
+ assert.equal(s.calls.length,calls);
+}));
 test('public status contains no recipient data; store admin fails closed',()=>withSetup(async s=>{
  const q=await ready(s),url=new URL('https://songaday.studio/store/order/'+q.token);const response=await handleStore(new Request(url),s.env,url);const data=await response.json();assert.equal(data.recipient_json,undefined);assert.equal(data.email,undefined);assert.equal(data.checkout_url,undefined);
  const admin=new URL('https://songaday.studio/commission/admin/store');assert.equal((await handleStore(new Request(admin),s.env,admin)).status,401);

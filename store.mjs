@@ -87,7 +87,8 @@ export async function settleStoreCheckout(env,session){
 function tracking(order){return (order.shipment?.packages??[]).filter(p=>/^https:\/\//.test(p.trackingUrl??'')).map(p=>({code:String(p.trackingCode??''),url:p.trackingUrl}));}
 async function saveGelato(env,row,order){
  if(order.orderReferenceId!=='studio-'+row.id||order.orderType!=='order')throw Error('gelato_mismatch');
- await env.COMMISSIONS_DB.prepare('UPDATE store_orders SET gelato_id=?,status=?,tracking_json=?,error_code=NULL,updated_at=? WHERE id=?').bind(order.id,order.fulfillmentStatus||'confirmed',JSON.stringify(tracking(order)),now(),row.id).run();
+ const packages=tracking(order);
+ await env.COMMISSIONS_DB.prepare('UPDATE store_orders SET gelato_id=?,status=?,tracking_json=COALESCE(?,tracking_json),error_code=NULL,updated_at=? WHERE id=?').bind(order.id,order.fulfillmentStatus||'confirmed',packages.length ? JSON.stringify(packages) : null,now(),row.id).run();
 }
 export async function fulfillStoreOrder(env,token){
  const row=await load(env,token);if(!row||!['paid','submitting','ambiguous'].includes(row.status))return;
@@ -117,7 +118,10 @@ export async function fulfillStoreOrder(env,token){
 }
 export async function runStoreOrders(env){
  if(!env.COMMISSIONS_DB||!env.GELATO_API_KEY)return;
- const {results}=await env.COMMISSIONS_DB.prepare("SELECT id,gelato_id FROM store_orders WHERE status IN ('paid','submitting','ambiguous','created','passed','pending_approval','printed','produced','shipped','in_production','confirmed') ORDER BY updated_at LIMIT 30").all();
+ const {results}=await env.COMMISSIONS_DB.prepare(`SELECT id,gelato_id FROM store_orders
+  WHERE (gelato_id IS NULL AND status IN ('paid','submitting','ambiguous'))
+     OR (gelato_id IS NOT NULL AND status NOT IN ('delivered','returned','canceled','failed','manual_review'))
+  ORDER BY updated_at LIMIT 30`).all();
  for(const row of results){try{if(row.gelato_id)await saveGelato(env,{...row},await gelato(env,'orders/'+row.gelato_id));else await fulfillStoreOrder(env,row.id);}catch{console.log('store reconcile pending',row.id);}}
  // Expired, unpaid quotes retain no customer address. Paid order records remain private.
  await env.COMMISSIONS_DB.prepare("UPDATE store_orders SET recipient_json='{}',status='expired',checkout_url=NULL,updated_at=? WHERE status='quoted' AND expires_at<?").bind(now(),now()-86400).run();
