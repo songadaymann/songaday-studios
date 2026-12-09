@@ -16,7 +16,7 @@ const root = new URL('../', import.meta.url);
 // The commission tables as the live database has them: the first migration and the later ones
 // that change those tables (the store's and the Donate test's tests load their own), and the
 // newsletter's, which shares the database.
-export const migration = (await Promise.all(['0001_commissions.sql', '0006_writing.sql', '0007_newsletter.sql', '0008_threads.sql', '0009_uploads.sql']
+export const migration = (await Promise.all(['0001_commissions.sql', '0006_writing.sql', '0007_newsletter.sql', '0008_threads.sql', '0009_uploads.sql', '0010_spam.sql']
   .map((name) => readFile(new URL(`commission-migrations/${name}`, root), 'utf8')))).join('\n');
 
 // D1's prepare/bind/all/first/run/batch over node:sqlite. A batch is one transaction, like D1's.

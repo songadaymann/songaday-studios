@@ -66,6 +66,27 @@ test('the list has what the Mac needs and nothing a buyer wrote but who it’s f
   assert.deepEqual((await list(env)).requests.map((r) => r.id), [now.id, older.id, business.id]);
 });
 
+test('a request marked as spam is out of the Mac’s list, and so are its files still waiting', async () => {
+  const env = await syncEnv();
+  const db = env.COMMISSIONS_DB;
+  const real = await makeRequest(env, { video: 'yes', email: 'real@example.com' });
+  const scam = await makeRequest(env, { video: 'yes', email: 'scam@example.com' });
+  await sendFile(env, real.token, 'real.jpg', jpeg());
+  await sendFile(env, scam.token, 'scam.jpg', jpeg());
+  // One of its files the Mac already has: it's erased there when the request is deleted for good.
+  db.exec(`INSERT INTO uploads (request_id, r2_key, name, size, state, created_at, pulled_at) VALUES (?, 'uploads/x/9', 'had.jpg', 1, 'pulled', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')`, scam.id);
+  await admin(env, scam.id, { action: 'spam' });
+  const body = await list(env);
+  assert.deepEqual(body.requests.map((r) => r.id), [real.id]);
+  assert.deepEqual(body.uploads.map((upload) => [upload.request_id, upload.name]), [[real.id, 'real.jpg'], [scam.id, 'had.jpg']]);
+  // And with the request's page cancelled, no more come.
+  assert.equal((await sendFile(env, scam.token, 'more.jpg', jpeg())).status, 409);
+
+  await admin(env, scam.id, { action: 'not-spam' });
+  assert.deepEqual((await list(env)).requests.map((r) => r.id), [real.id, scam.id]);
+  assert.equal((await list(env)).uploads.length, 3);
+});
+
 test('the Mac downloads a file, then it’s deleted from storage; cleared marks it gone from the Mac', async () => {
   const env = await syncEnv();
   const db = env.COMMISSIONS_DB;

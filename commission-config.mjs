@@ -76,6 +76,8 @@ export const OUTBOX_KEEP_DAYS = 180;
 export const MEMO_KEEP_DAYS = 30;
 // A request cancelled this long ago, with no payment, is deleted, its emails and files too.
 export const CANCELLED_KEEP_DAYS = 90;
+// A request marked as spam is deleted for good this long after, unless Not spam puts it back.
+export const SPAM_KEEP_DAYS = 10;
 export const ADMIN_PAGE_SIZE = 20;
 
 // Every Stripe call and the webhook endpoint use this version, so payloads match the code.

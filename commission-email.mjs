@@ -313,7 +313,8 @@ export const claimLapsedBefore = (now) => new Date(now.getTime() - CLAIM_MINUTES
 
 // Whether an email would only confuse them now, from its request as it is at send time.
 function outOfDate(kind, request) {
-  if (!request) return !TO_JONATHAN.has(kind);
+  // Marked as spam: nothing more goes to that address while it is.
+  if (!request || request.spam_from) return !TO_JONATHAN.has(kind);
   switch (kind) {
     // A place in line for someone no longer waiting (delivered, being written, cancelled), or
     // who turned the updates off.
@@ -370,7 +371,7 @@ export async function flushOutbox(env, { requestId = null, ids = null, kind = nu
 
     let request = null;
     if (row.request_id !== null) {
-      request = await db.prepare('SELECT status, quiet, paid_at, thread_message_id FROM requests WHERE id = ?').bind(row.request_id).first();
+      request = await db.prepare('SELECT status, quiet, paid_at, thread_message_id, spam_from FROM requests WHERE id = ?').bind(row.request_id).first();
       queries++;
       if (outOfDate(row.kind, request)) {
         await db.prepare('DELETE FROM outbox WHERE id = ?').bind(row.id).run();

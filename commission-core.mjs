@@ -163,8 +163,10 @@ export const TRANSITIONS = {
   undeliver: { from: ['delivered'], unpaid: true },          // Jonathan: Undo delivery
   'buyer-cancel': { from: ['held', 'requested'] },           // the buyer, from their page
   cancel: { from: ['held', 'requested', 'writing', 'delivered'], unpaid: true },  // Jonathan
-  restore: { from: ['cancelled'], neverDelivered: true },    // Jonathan: Put back in line
-  archive: { from: ['delivered', 'cancelled'], archived: false },
+  restore: { from: ['cancelled'], neverDelivered: true, spam: false },  // Jonathan: Put back in line
+  spam: { from: ['held', 'requested', 'writing'], unpaid: true },        // Jonathan: Spam (no email)
+  'not-spam': { from: ['cancelled'], spam: true },           // Jonathan: Not spam (back where it was, no email)
+  archive: { from: ['delivered', 'cancelled'], archived: false, spam: false },
   unarchive: { archived: true },
   paid: { from: ['delivered'] },                             // Jonathan: Mark paid
   edit: {},
@@ -190,6 +192,8 @@ export function transitionProblem(request, action) {
   if (rule.neverDelivered && request.delivered_at) return 'That song was delivered before it was cancelled, so it can’t go back in line.';
   if (rule.archived === false && request.archived_at) return 'That request is already archived.';
   if (rule.archived === true && !request.archived_at) return 'That request isn’t archived.';
+  if (rule.spam === true && !request.spam_from) return 'That request isn’t marked as spam.';
+  if (rule.spam === false && request.spam_from) return 'That request is marked as spam. Not spam puts it back where it was.';
   return null;
 }
 

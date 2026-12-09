@@ -3,8 +3,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { flushOutbox } from '../commission-email.mjs';
 import {
-  LOCAL, accessKeys, accessToken, audio, call, commissionEnv, deliver, fakeEmail, fakeFetch, form, makeRequest, urlencoded
+  LOCAL, accessKeys, accessToken, audio, call, commissionEnv, deliver, fakeEmail, fakeFetch, form, makeRequest, markSent, urlencoded
 } from './fake-cloudflare.mjs';
 
 const ADMIN_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
@@ -496,6 +497,90 @@ test('Delete for good removes a request with no payments, and blanks one with pa
   assert.match(await response.text(), /monthly payments are still going/);
 });
 
+
+test('Spam takes a request out of the line with no email, and Not spam puts it back where it was, with none', async () => {
+  const env = await commissionEnv();
+  const db = env.COMMISSIONS_DB;
+  const spam = await makeRequest(env, { email: 'scam@example.com', story: 'I can get your music in front of millions of fans.' });
+  const behind = await makeRequest(env, { email: 'behind@example.com' });
+  markSent(db);
+  const row = (id = spam.id) => db.one('SELECT * FROM requests WHERE id = ?', id);
+  const spamButton = (id, label = 'Spam \\(no email\\)', action = 'spam') => new RegExp(`action="/commission/admin/${id}\\?again"><input type="hidden" name="action" value="${action}"><input type="hidden" name="back" value="list"><button type="submit" class="quiet">${label}</button>`);
+
+  // Every card in line has it, and there's no Spam tab while nothing is spam.
+  let line = await (await asAdmin(env, '/commission/admin')).text();
+  assert.match(line, spamButton(spam.id));
+  assert.match(line, spamButton(behind.id));
+  assert.doesNotMatch(line, /show=spam/);
+
+  const marked = await post(env, spam.id, { action: 'spam', back: 'list' });
+  assert.equal(marked.status, 303);
+  assert.equal(marked.headers.get('Location'), `/commission/admin?done=spam&r=${spam.id}`);
+  assert.deepEqual([row().status, row().spam_from, row().cancelled_by], ['cancelled', 'requested', 'jonathan']);
+  assert.ok(row().cancelled_at);
+  assert.equal(db.rows('outbox', `request_id = ${spam.id} AND kind = 'cancelled'`).length, 0, 'no email to them');
+  assert.match(await (await call(env, `/commission/s/${behind.token}`)).text(), /<h1>You’re next\.<\/h1>/);
+  assert.match(await (await call(env, `/commission/s/${spam.token}`)).text(), /This request was cancelled\./);
+
+  // Back on the line: the banner, with Undo. The Spam tab shows; Cancelled doesn't count it.
+  line = await (await asAdmin(env, marked.headers.get('Location'))).text();
+  assert.match(line, /Marked as spam, and out of the line\. No email went out\. It’s deleted for good in 10 days\./);
+  assert.match(line, spamButton(spam.id, 'Undo', 'not-spam'));
+  assert.match(line, /\?show=spam">Spam 1</);
+  assert.match(line, /\?show=cancelled">Cancelled 0</);
+  assert.doesNotMatch(line, new RegExp(`id="r${spam.id}"`));
+  const tab = await (await asAdmin(env, '/commission/admin?show=spam')).text();
+  assert.match(tab, new RegExp(`Request ${spam.id} · spam`));
+  assert.match(tab, /Marked as spam [^·<]+ · deleted for good [^<]+</);
+  assert.match(tab, spamButton(spam.id, 'Not spam', 'not-spam'));
+  assert.doesNotMatch(tab, spamButton(spam.id));
+  assert.doesNotMatch(await (await asAdmin(env, '/commission/admin?show=cancelled')).text(), new RegExp(`id="r${spam.id}"`));
+
+  // An email that comes up for them while it's marked is dropped, not sent.
+  db.exec(`INSERT INTO outbox (request_id, kind, to_email, subject, text, html, created_at) VALUES (?, 'writing', 'scam@example.com', 's', 't', 'h', ?)`, spam.id, new Date().toISOString());
+  env.COMMISSION_EMAIL = fakeEmail();
+  await flushOutbox(env, { requestId: spam.id });
+  assert.deepEqual(env.COMMISSION_EMAIL.sent, []);
+  assert.equal(db.rows('outbox', `request_id = ${spam.id} AND sent_at IS NULL`).length, 0);
+
+  // Undo: back in its old place, with no email.
+  const undone = await post(env, spam.id, { action: 'not-spam', back: 'list' });
+  assert.equal(undone.headers.get('Location'), `/commission/admin?done=not-spam#r${spam.id}`);
+  assert.deepEqual([row().status, row().spam_from, row().cancelled_at, row().cancelled_by], ['requested', null, null, null]);
+  assert.match(await (await call(env, `/commission/s/${behind.token}`)).text(), /You’re #2 in line\./);
+  assert.equal(db.rows('outbox', `request_id = ${spam.id} AND sent_at IS NULL`).length, 0);
+  assert.match(await (await asAdmin(env, '/commission/admin?done=not-spam')).text(), /Not spam: it’s back where it was\. No email went out\./);
+  assert.equal((await post(env, spam.id, { action: 'not-spam' })).status, 409);
+
+  // Held goes back to held, from the Held tab.
+  db.exec("UPDATE requests SET status = 'held' WHERE id = ?", behind.id);
+  assert.equal((await post(env, behind.id, { action: 'spam', back: 'list' })).headers.get('Location'), `/commission/admin?show=held&done=spam&r=${behind.id}`);
+  assert.equal(row(behind.id).spam_from, 'held');
+  assert.equal((await post(env, behind.id, { action: 'not-spam', back: 'list' })).headers.get('Location'), `/commission/admin?show=held&done=not-spam#r${behind.id}`);
+  assert.equal(row(behind.id).status, 'held');
+
+  // Being written goes back to being written; from the request page it stays on the request page.
+  await post(env, spam.id, { action: 'writing' });
+  assert.equal((await post(env, spam.id, { action: 'spam' })).headers.get('Location'), `/commission/admin/${spam.id}?done=spam`);
+  let detail = await (await asAdmin(env, `/commission/admin/${spam.id}?done=spam`)).text();
+  assert.match(detail, /Marked as spam, and out of the line\. No email went out\./);
+  assert.match(detail, /Marked as spam [^.]+\. Nothing more goes to their address, and it’s deleted for good [^<]+ unless you click Not spam, which puts it back in line, being written, without emailing them\./);
+  assert.match(detail, /<li>Marked as spam /);
+  assert.match(detail, /value="not-spam"/);
+  assert.doesNotMatch(detail, /value="restore"|value="archive"|value="spam"|Cancel this request/);
+  assert.equal((await post(env, spam.id, { action: 'restore' })).status, 409, 'Put back in line would email them');
+  await post(env, spam.id, { action: 'not-spam' });
+  assert.equal(row().status, 'writing');
+  assert.ok(row().writing_at);
+  detail = await (await asAdmin(env, `/commission/admin/${spam.id}`)).text();
+  assert.match(detail, /value="spam"/);
+  assert.doesNotMatch(detail, /value="not-spam"|Marked as spam/);
+
+  // A delivered song isn't spam.
+  await deliver(env, spam.id);
+  assert.equal((await post(env, spam.id, { action: 'spam' })).status, 409);
+  assert.doesNotMatch(await (await asAdmin(env, '/commission/admin?show=delivered')).text(), /value="spam"/);
+});
 
 test('the admin finds a request by number, email, name or who it’s for, in any state', async () => {
   const env = await commissionEnv();

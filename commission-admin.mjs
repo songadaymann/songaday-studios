@@ -7,7 +7,7 @@
 import { escapeHtml } from './fumble-page.mjs';
 import { serveMedia } from './media.mjs';
 import {
-  ADMIN_PAGE_SIZE, AMOUNT_MAX_CENTS, CANCELLED_KEEP_DAYS, DELIVER_MAX_BYTES, INTAKE_ALARM_PER_DAY, LIMITS, SONG_MAX_BYTES
+  ADMIN_PAGE_SIZE, AMOUNT_MAX_CENTS, CANCELLED_KEEP_DAYS, DELIVER_MAX_BYTES, INTAKE_ALARM_PER_DAY, LIMITS, SONG_MAX_BYTES, SPAM_KEEP_DAYS
 } from './commission-config.mjs';
 import {
   IN_LINE, LOCAL_HOSTS, cleanLine, cleanText, daysBetween, deadlineWatch, dollars, later, loadRequest, newYorkDate,
@@ -198,6 +198,8 @@ label.check { display: flex; gap: 10px; align-items: center; font-weight: 400; }
 textarea { min-height: 8em; resize: vertical; font-weight: 400; }
 audio { display: block; width: 100%; margin: 8px 0; }
 .done { padding: 10px 14px; background: #e6f4e6; border: 2px solid #1d6b1d; }
+.done form { display: inline-block; margin: 0 0 0 10px; }
+.done button { padding: 4px 12px; font-size: 15px; }
 .problem { padding: 10px 14px; background: #fde8eb; border: 2px solid #b0102b; }
 table { width: 100%; border-collapse: collapse; font-size: 15px; }
 th, td { padding: 6px 8px; border-bottom: 1px solid #ccc; text-align: left; vertical-align: top; }
@@ -285,11 +287,18 @@ const STATUS_WORDS = { held: 'held', requested: 'in line', writing: 'being writt
 // The button that tells the buyer (and takes away their Cancel), named so it isn't mistaken for
 // Write, which tells nobody.
 const START_WRITING = 'Start writing (emails them)';
+const SPAM = 'Spam (no email)';
+
+// When a request marked as spam is deleted for good.
+const spamGoes = (request) => new Date(Date.parse(request.cancelled_at) + SPAM_KEEP_DAYS * 86_400_000).toISOString();
+
+// Spam and Not spam from a list go back to a list (back=list), the one the request was or is in.
+const listButton = (request, action, label) => `<form method="post" action="/commission/admin/${request.id}?again">${hidden('action', action)}${hidden('back', 'list')}<button type="submit" class="quiet">${label}</button></form>`;
 
 // Every answer, in full, so Jonathan can write from the card. Links in answers stay plain text.
 // "Request 57" is its number here (buyers never see it); "#12 in line" is its place.
 function card(request, { position = null, today, now, full = false }) {
-  const where = `Request ${request.id} · ${position ? `#${position} in line` : STATUS_WORDS[request.status]}`;
+  const where = `Request ${request.id} · ${position ? `#${position} in line` : request.spam_from ? 'spam' : STATUS_WORDS[request.status]}`;
   const meta = [
     `<strong>${escapeHtml(where)}</strong>`,
     `received ${escapeHtml(shortDate(request.requested_at, now))}`,
@@ -318,7 +327,9 @@ function card(request, { position = null, today, now, full = false }) {
     ${request.status === 'held' ? `<form method="post" action="/commission/admin/${request.id}?again"><input type="hidden" name="action" value="let-in"><button type="submit" class="quiet">Let in</button></form>` : ''}
     ${request.status === 'requested' ? `<form method="post" action="/commission/admin/${request.id}?again"><input type="hidden" name="action" value="writing"><input type="hidden" name="back" value="line"><button type="submit" class="quiet">${START_WRITING}</button></form>` : ''}
     ${['requested', 'writing'].includes(request.status) ? `<a class="button quiet" href="/commission/admin/${request.id}/write">Write</a>` : ''}
-    <a class="button" href="/commission/admin/${request.id}">Open &amp; deliver →</a>
+    <a class="button" href="/commission/admin/${request.id}">${request.spam_from ? 'Open' : 'Open &amp; deliver'} →</a>
+    ${transitionProblem(request, 'spam') ? '' : listButton(request, 'spam', SPAM)}
+    ${request.spam_from && !request.deleted_at ? listButton(request, 'not-spam', 'Not spam') : ''}
   </div>`;
   return `<article class="card" id="r${request.id}">
   <p class="meta">${meta}</p>
@@ -329,10 +340,11 @@ ${rows.map(([label, value]) => `    <dt>${label}</dt><dd>${value}</dd>`).join('\
 </article>`;
 }
 
-// Held shows only while something is held (requests past the day's alarm).
+// Held shows only while something is held (requests past the day's alarm), and Spam while
+// something is marked as spam.
 const TABS = [
   ['held', 'Held'], ['line', 'In line'], ['delivered', 'Delivered'], ['paid', 'Paid'], ['plans', 'Monthly plans'],
-  ['cancelled', 'Cancelled'], ['archived', 'Archived']
+  ['cancelled', 'Cancelled'], ['spam', 'Spam'], ['archived', 'Archived']
 ];
 
 const LISTS = {
@@ -340,7 +352,8 @@ const LISTS = {
   line: { where: IN_LINE, order: 'id' },
   delivered: { where: "status = 'delivered' AND paid_at IS NULL AND archived_at IS NULL", order: 'delivered_at' },
   paid: { where: 'paid_at IS NOT NULL AND archived_at IS NULL', order: 'paid_at DESC' },
-  cancelled: { where: "status = 'cancelled' AND archived_at IS NULL", order: 'cancelled_at DESC' },
+  cancelled: { where: "status = 'cancelled' AND spam_from IS NULL AND archived_at IS NULL", order: 'cancelled_at DESC' },
+  spam: { where: "status = 'cancelled' AND spam_from IS NOT NULL", order: 'cancelled_at DESC' },
   archived: { where: 'archived_at IS NOT NULL', order: 'archived_at DESC' }
 };
 
@@ -370,7 +383,7 @@ async function top(db, now, current, q = '') {
   <li${emails ? ' class="alert"' : ''}><a href="/commission/admin/emails">Emails waiting ${s.waiting}${s.failed ? `, failed ${s.failed}` : ''}</a></li>
 </ul>
 <nav class="tabs" aria-label="Lists">
-${TABS.map(([name, label], index) => name === 'held' && !counts[index] && current !== name ? ''
+${TABS.map(([name, label], index) => ['held', 'spam'].includes(name) && !counts[index] && current !== name ? ''
     : `  <a href="/commission/admin${name === 'line' ? '' : `?show=${name}`}"${current === name ? ' aria-current="page"' : ''}${name === 'held' ? ' class="alert"' : ''}>${label} ${counts[index]}</a>`).filter(Boolean).join('\n')}
   <a href="/commission/admin/store">Store orders</a>
   <a href="/commission/admin/monthly">Monthly giving</a>
@@ -432,7 +445,9 @@ async function queuePage(request, env, url, identity, now) {
         ? `<p class="meta">Delivered ${daysBetween(newYorkDate(row.delivered_at), today)} days ago · ${row.reminded_at ? 'reminder sent' : 'no reminder yet'}</p>`
         : show === 'paid'
           ? `<p class="meta">Paid ${escapeHtml(dollars(row.paid_cents))} by ${escapeHtml(row.methods ?? '')}${row.extras ? ` · ${row.extras} extra` : ''}</p>`
-          : '';
+          : show === 'spam'
+            ? `<p class="meta">Marked as spam ${escapeHtml(shortDate(row.cancelled_at, now))} · deleted for good ${escapeHtml(shortDate(spamGoes(row), now))}</p>`
+            : '';
       return extra + card(row, { position: show === 'line' ? offset + index + 1 : null, today, now });
     }).join('\n') || `<p>${show === 'line' ? 'Nobody’s in line.' : 'Nothing here.'}</p>`;
   }
@@ -455,14 +470,20 @@ ${rows.map((row) => `  <li><a href="/commission/admin/${row.id}">#${row.position
   <label class="check"><input type="checkbox" name="confirm" value="yes" required> Yes, cancel them all</label>
   <button type="submit" class="danger">Cancel them all</button>
 </form></details>` : '';
+  const spamNote = show === 'spam' ? `<p>No email has gone to any of these since they were marked, and none will. Each is deleted for good ${SPAM_KEEP_DAYS} days after it was marked. Not spam puts one back where it was, held, in line or being written, without emailing them.</p>` : '';
   const pager = `<p class="pager">${pageNumber > 1 ? `<a href="?show=${show}&amp;page=${pageNumber - 1}">← Earlier</a>` : '<span></span>'}${more ? `<a href="?show=${show}&amp;page=${pageNumber + 1}">Later →</a>` : ''}</p>`;
   const label = TABS.find(([name]) => name === show)[1];
-  const done = DONE[url.searchParams.get('done')];
+  const doneAction = url.searchParams.get('done');
+  const done = DONE[doneAction];
+  // Spam from a list comes back here with the request's number, for Undo.
+  const undo = doneAction === 'spam' && /^\d{1,12}$/.test(url.searchParams.get('r') ?? '') ? url.searchParams.get('r') : null;
   return html(request, layout(label, identity, `${await top(db, now, show)}
-${done ? `<p class="done" role="status">${escapeHtml(done)}</p>` : ''}
+${undo ? `<div class="done" role="status">${escapeHtml(done)} It’s deleted for good in ${SPAM_KEEP_DAYS} days.<form method="post" action="/commission/admin/${undo}?again">${hidden('action', 'not-spam')}${hidden('back', 'list')}<button type="submit" class="quiet">Undo</button></form></div>`
+    : done ? `<p class="done" role="status">${escapeHtml(done)}</p>` : ''}
 <h1>${label}</h1>
 ${watch}
 ${bulk}
+${spamNote}
 ${list}
 ${pager}`));
 }
@@ -472,14 +493,16 @@ const DONE = {
   paid: 'Payment recorded.', cancel: 'Cancelled.', restore: 'Back in line, in its old place.', archive: 'Archived.',
   unarchive: 'Unarchived.', edit: 'Saved.', send: 'Sent, or queued to send.', delete: 'Deleted for good.',
   'let-in': 'Let in. They’ve been emailed their place.', 'let-in-all': 'Let in, and emailed their places.',
-  'cancel-all': 'Every held request is cancelled.'
+  'cancel-all': 'Every held request is cancelled.',
+  spam: 'Marked as spam, and out of the line. No email went out.',
+  'not-spam': 'Not spam: it’s back where it was. No email went out.'
 };
 
 function timeline(request, now) {
   const events = [
     ['Received', request.requested_at], ['Writing', request.writing_at], ['Final lyrics', request.final_at], ['Delivered', request.delivered_at],
     ['Paid', request.paid_at], ['Reminder sent', request.reminded_at],
-    ['Cancelled' + (request.cancelled_by ? ` by ${request.cancelled_by}` : ''), request.cancelled_at],
+    [request.spam_from ? 'Marked as spam' : 'Cancelled' + (request.cancelled_by ? ` by ${request.cancelled_by}` : ''), request.cancelled_at],
     ['Archived', request.archived_at]
   ].filter(([, at]) => at);
   return `<ul>${events.map(([label, at]) => `<li>${escapeHtml(label)} ${escapeHtml(shortDate(at, now))}</li>`).join('')}</ul>`;
@@ -561,9 +584,12 @@ ${r.final_lyrics !== null ? `<h3>Final lyrics, kept ${escapeHtml(savedWhen(r.fin
     allowed('let-in') ? button('let-in', 'Let in', 'quiet') : '',
     allowed('writing') ? button('writing', START_WRITING, 'quiet') : '',
     allowed('restore') ? button('restore', 'Put back in line', 'quiet', hidden('form_id', randomHex(16))) : '',
+    allowed('not-spam') ? button('not-spam', 'Not spam', 'quiet') : '',
     allowed('archive') ? button('archive', 'Archive', 'quiet') : '',
-    allowed('unarchive') ? button('unarchive', 'Unarchive', 'quiet') : ''
+    allowed('unarchive') ? button('unarchive', 'Unarchive', 'quiet') : '',
+    allowed('spam') ? button('spam', SPAM, 'quiet') : ''
   ].filter(Boolean).join('\n');
+  const spam = r.spam_from && !r.deleted_at ? `<p>Marked as spam ${escapeHtml(shortDate(r.cancelled_at, now))}. Nothing more goes to their address, and it’s deleted for good ${escapeHtml(shortDate(spamGoes(r), now))} unless you click Not spam, which puts it back ${r.spam_from === 'held' ? 'with the held requests' : r.spam_from === 'writing' ? 'in line, being written' : 'in line, in its old place'}, without emailing them.</p>` : '';
   const forget = allowed('delete') ? `<details><summary>Delete for good</summary>
 <form class="panel" method="post" action="?again">
   ${hidden('action', 'delete')}
@@ -595,6 +621,7 @@ ${timeline(r, now)}
 <p class="link">${escapeHtml(pageUrl(env, r))}</p>
 ${r.status === 'delivered' ? `<p>The link they can pass on (the song and lyrics only):</p>
 <p class="link">${escapeHtml(shareUrl(env, r))}</p>` : ''}
+${spam}
 ${moves ? `<div class="actions">${moves}</div>` : ''}
 ${cancel}
 ${r.deleted_at ? '' : edit}
@@ -892,11 +919,14 @@ async function act(request, env, url, ctx, identity, now, id) {
   const at = now.toISOString();
   const formId = String(form.get('form_id') ?? '');
   const refuse = (text, code = 400) => problemPage(request, identity, text, code, id);
-  const done = () => {
+  const done = (list) => {
     later(ctx, flushOutbox(env, { requestId: r.id }));
-    // Start writing from the line goes back to the line, at this card.
+    // Start writing from the line goes back to the line, at this card; Spam and Not spam from a
+    // list go back to a list.
+    if (list && form.get('back') === 'list') return back(list);
     return back(form.get('back') === 'line' ? `/commission/admin#r${r.id}` : `/commission/admin/${r.id}?done=${action}`);
   };
+  const listOf = (status) => status === 'held' ? '/commission/admin?show=held&' : '/commission/admin?';
 
   switch (action) {
     case 'let-in':
@@ -1006,6 +1036,19 @@ async function act(request, env, url, ctx, identity, now, id) {
       return done();
     }
 
+    // Out of the line, and nothing more to the address that sent it: any email still waiting is
+    // dropped when it comes up to send (outOfDate). spam_from keeps where it was, for Not spam.
+    case 'spam':
+      await db.prepare(`UPDATE requests SET spam_from = status, status = 'cancelled', cancelled_at = ?, cancelled_by = 'jonathan',
+          archived_at = NULL WHERE id = ? AND status IN ('held', 'requested', 'writing') AND paid_at IS NULL`).bind(at, r.id).run();
+      return done(`${listOf(r.status)}done=spam&r=${r.id}`);
+
+    // Back where it was, in its old place (its id), with no email.
+    case 'not-spam':
+      await db.prepare(`UPDATE requests SET status = spam_from, spam_from = NULL, cancelled_at = NULL, cancelled_by = NULL
+        WHERE id = ? AND status = 'cancelled' AND spam_from IS NOT NULL`).bind(r.id).run();
+      return done(`${listOf(r.spam_from)}done=not-spam#r${r.id}`);
+
     case 'archive':
       await db.prepare("UPDATE requests SET archived_at = ? WHERE id = ? AND status IN ('delivered', 'cancelled') AND archived_at IS NULL").bind(at, r.id).run();
       return done();
@@ -1031,7 +1074,7 @@ async function act(request, env, url, ctx, identity, now, id) {
         statements.push(db.prepare(`UPDATE requests SET token = ?, share_token = ?, status = 'cancelled',
             buyer_name = '', buyer_email = '', email_key = '', recipient = '', relationship = '', occasion = '', names = '', story = '',
             leave_out = '', deadline = NULL, title = NULL, lyrics = NULL, memo_key = NULL, audio_key = NULL, video_url = NULL,
-            video_at = NULL, folder = NULL, admin_note = '', work_notes = NULL, work_lyrics = '', work_saved_at = NULL, final_lyrics = NULL, final_at = NULL, thread_subject = NULL, thread_message_id = NULL, cancelled_at = COALESCE(cancelled_at, ?), cancelled_by = COALESCE(cancelled_by, 'jonathan'),
+            video_at = NULL, folder = NULL, spam_from = NULL, admin_note = '', work_notes = NULL, work_lyrics = '', work_saved_at = NULL, final_lyrics = NULL, final_at = NULL, thread_subject = NULL, thread_message_id = NULL, cancelled_at = COALESCE(cancelled_at, ?), cancelled_by = COALESCE(cancelled_by, 'jonathan'),
             archived_at = COALESCE(archived_at, ?), deleted_at = ? WHERE id = ?`).bind(randomHex(16), randomHex(16), at, at, at, r.id),
           db.prepare("UPDATE payments SET note = '' WHERE request_id = ?").bind(r.id));
       } else {

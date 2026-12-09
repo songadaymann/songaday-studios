@@ -409,6 +409,23 @@ test('memos, cancelled requests and old emails are deleted on time', async () =>
   assert.equal(db.rows('outbox', `request_id = ${made[2].id} AND created_at < '2026-02-01'`).length, 0);
 });
 
+test('a request marked as spam is deleted for good 10 days later; a cancelled one is kept 90', async () => {
+  const { env, made } = await line(3);
+  const db = env.COMMISSIONS_DB;
+  await admin(env, made[0].id, { action: 'spam' });
+  await admin(env, made[1].id, { action: 'spam' });
+  await admin(env, made[2].id, { action: 'cancel' });
+  // DAY1 less 11 days, and less 9.
+  db.exec("UPDATE requests SET cancelled_at = '2026-10-23T14:00:00.000Z' WHERE id IN (?, ?)", made[0].id, made[2].id);
+  db.exec("UPDATE requests SET cancelled_at = '2026-10-25T14:00:00.000Z' WHERE id = ?", made[1].id);
+  const result = await runCommissionDaily(env, DAY1);
+  assert.equal(result.removed, 1);
+  assert.equal(db.one('SELECT id FROM requests WHERE id = ?', made[0].id), undefined);
+  assert.equal(db.rows('outbox', `request_id = ${made[0].id}`).length, 0);
+  assert.ok(db.one('SELECT id FROM requests WHERE id = ?', made[1].id), 'not 10 days yet');
+  assert.ok(db.one('SELECT id FROM requests WHERE id = ?', made[2].id), 'cancelled, not spam');
+});
+
 test('transactional email goes before place-in-line email, and a stale place-in-line email is deleted', async () => {
   const { env, made } = await line(3);
   await deliver(env, made[0].id);

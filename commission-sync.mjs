@@ -294,11 +294,13 @@ export async function syncPass({ site = DEFAULT_SITE, folder, token, fetch, now 
       done.errors.push(`#${upload.request_id} file ${upload.id}: ${error.message}`);
     }
   }
-  for (const id of touched) {
-    const dir = folders.get(id);
+  // Tidying: an emptied Photos and videos folder goes. So does the folder of a request the site
+  // no longer lists (deleted for good, or marked as spam) when nothing of Jonathan's is in it,
+  // since its name is theirs. Not spam lists it again, and the next pass makes it again.
+  for (const [id, dir] of folders) {
+    if (requests.has(id) && !touched.has(id)) continue;
     if (Object.keys(await readManifest(dir)).length) continue;
     await removeIfEmpty(path.join(dir, MEDIA_FOLDER), [MANIFEST]);
-    // Deleted for good: a folder with nothing of Jonathan's in it goes too (its name is theirs).
     if (!requests.has(id) && await removeIfEmpty(dir, [MARKER])) done.deleted.push(`#${id} its folder`);
   }
   return done;

@@ -334,12 +334,15 @@ async function syncList(env, now) {
   // A date or an ISO time, compared as text with requested_at (ISO, UTC). Unset: none.
   const from = /^\d{4}-\d{2}-\d{2}(T[\d:.]+Z)?$/.test(env.COMMISSION_FOLDERS_FROM ?? '') ? env.COMMISSION_FOLDERS_FROM : '9999';
   const [{ results: requests }, { results: uploads }] = await db.batch([
+    // Not spam: the Mac makes no folder for it, takes none of its files, and removes a folder it
+    // made for it that holds nothing else.
     db.prepare(`SELECT id, recipient, requested_at, status, deadline, delivered_at, cancelled_at, wants_video, video_at, folder
-      FROM requests r WHERE status != 'held' AND deleted_at IS NULL
+      FROM requests r WHERE status != 'held' AND deleted_at IS NULL AND spam_from IS NULL
         AND ((kind = 'personal' AND requested_at >= ?) OR folder IS NOT NULL OR EXISTS (SELECT 1 FROM uploads WHERE request_id = r.id))
       ORDER BY id`).bind(from),
-    db.prepare(`SELECT id, request_id, name, size, type, state, pulled_at FROM uploads
-      WHERE state IN ('ready', 'pulled', 'erase') AND cleared_at IS NULL ORDER BY id`),
+    db.prepare(`SELECT id, request_id, name, size, type, state, pulled_at FROM uploads u
+      WHERE state IN ('ready', 'pulled', 'erase') AND cleared_at IS NULL
+        AND NOT (state = 'ready' AND EXISTS (SELECT 1 FROM requests WHERE id = u.request_id AND spam_from IS NOT NULL)) ORDER BY id`),
     db.prepare('INSERT INTO sync_checkin (id, at) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET at = excluded.at').bind(now.toISOString())
   ]);
   return json({ now: now.toISOString(), requests: requests.map((r) => ({ ...r, delete_after: macDeleteAfter(r) })), uploads });

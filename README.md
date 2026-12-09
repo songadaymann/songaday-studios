@@ -628,8 +628,9 @@ so the first real buyer is the live test (check a monthly plan's webhook deliver
 Step 5's live-only settings aren't recorded as done. Test requests #1 to #3 (step 8's test-mode
 run) were deleted on 2026-12-05, with their test payments, plans, emails and files, so real
 requests start at #4. Photos and videos for music videos (below) went live on 2026-12-08:
-migration `0009` applied, deployed, and Jonathan's Mac set up to fetch them. Steps 9 and 10 are
-still to do. While `COMMISSION_REQUESTS` isn't `"open"`, `/commission`
+migration `0009` applied, deployed, and Jonathan's Mac set up to fetch them. The Spam button
+(below) was built on 2026-12-09 with migration `0010`, which isn't applied or deployed yet.
+Steps 9 and 10 are still to do. While `COMMISSION_REQUESTS` isn't `"open"`, `/commission`
 goes on to the Bandcamp commission listings, as it always has, so people always have a way to buy
 a song.
 
@@ -677,6 +678,15 @@ their own text stays free of those words; the tests allow that one button and no
    Jonathan's to cancel). "Find a request" takes a request
    number (the admin's own; buyer emails don't show it), or part of an email, name or
    recipient, so a reply can be matched to its request by its sender.
+   - **Spam.** Every card that's held, in line or being written has **Spam (no email)**, and
+     so does its request page. One click takes it out of the line and emails nobody: any email
+     still waiting to go to that address is dropped when it comes up, and none goes while it's
+     marked (migration `0010`; it's cancelled, with `spam_from` keeping where it was). The
+     banner that follows has **Undo**, the Spam tab (shown while there's any) lists them, and
+     **Not spam** puts one back where it was, in its old place, again with no email. A request
+     marked as spam is deleted for good 10 days later (`SPAM_KEEP_DAYS`). The Mac makes no
+     folder for one, takes none of its files, and removes a folder it made for it that holds
+     nothing else. A delivered or paid song can't be marked as spam.
 4. **Delivering.** On a request's admin page he uploads the song (MP3, M4A or WAV, up to 30 MB),
    pastes the lyrics, adds a video link if there is one, and clicks Deliver. The buyer gets an
    email, which is in a box on the form, starting from the usual wording, for him to change or
@@ -764,7 +774,7 @@ or when the request is cancelled.
   - a voice memo: 30 days after its song is delivered or its request cancelled
     (`MEMO_KEEP_DAYS`);
   - a request cancelled with no payment, with its emails, memo and song: 90 days
-    (`CANCELLED_KEEP_DAYS`);
+    (`CANCELLED_KEEP_DAYS`), or 10 days when it was marked as spam (`SPAM_KEEP_DAYS`);
   - an email, sent, failed or never sent: 180 days (`OUTBOX_KEEP_DAYS`), except the ones
     with a place in line for someone still in it;
   - a photo or video, in the bucket: until the Mac has it (minutes, while the Mac is on). A
@@ -1056,7 +1066,9 @@ still going). Each pass:
    by hand: `Personal_2027/January_2027/Grandma Jo`. The name is the "for" line as typed, without
    slashes or colons, cut to about 60 characters; a second one the same month gets " 2". A
    hidden `.songaday-request` file in the folder says which request it is, so the folder can be
-   renamed, or moved to another month, and is still found. Cancelled requests get no folder;
+   renamed, or moved to another month, and is still found. Cancelled requests get no folder,
+   and a request marked as spam or deleted for good loses the folder made for it if nothing else
+   is in it;
 3. downloads each photo and video that's waiting into the folder's **Photos and videos**
    subfolder, checks its size, and has the site delete its copy. A file whose name is taken
    gets " 2";
@@ -1088,6 +1100,9 @@ deleted, and problem.
   the end of the log.
 - Run setup again after moving to another folder, after updating Node to a new place, or if the
   log says "The site doesn't know this key". The old key stops working.
+- After this script changes (a new version from git), copy it over the one the LaunchAgent runs,
+  which keeps the key: `cp commission-sync.mjs ~/Library/Application\ Support/SongADayCommissions/`.
+  Running setup again does the same, with a new key.
 - `node commission-sync.mjs uninstall` stops it and takes its key out of the Keychain. The
   folders and files stay.
 - A folder made by hand can be tied to its request: put a `.songaday-request` file in it with

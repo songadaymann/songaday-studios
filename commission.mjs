@@ -11,7 +11,7 @@
 import { serveMedia } from './media.mjs';
 import { isHuman } from './turnstile.mjs';
 import {
-  CANCELLED_KEEP_DAYS, D1_QUERY_BUDGET, FORM_MAX_BYTES, INTAKE_ALARM_PER_DAY, LIMITS, MAX_OPEN_PER_EMAIL, MEMO_KEEP_DAYS,
+  CANCELLED_KEEP_DAYS, D1_QUERY_BUDGET, FORM_MAX_BYTES, INTAKE_ALARM_PER_DAY, LIMITS, MAX_OPEN_PER_EMAIL, MEMO_KEEP_DAYS, SPAM_KEEP_DAYS,
   MEMO_MAX_BYTES, OUTBOX_KEEP_DAYS, PLAN_MONTHS, PRICES, REMINDER_DAYS, VIDEO_PRICE_CENTS
 } from './commission-config.mjs';
 import {
@@ -584,7 +584,8 @@ const RETENTION_BATCH = 100;
 
 // What's kept, and for how long (README, "Where things live"): voice memos until MEMO_KEEP_DAYS
 // after their song is delivered or the request cancelled; requests cancelled with no payment,
-// with their emails and files, for CANCELLED_KEEP_DAYS; emails, sent or not, for
+// with their emails and files, for CANCELLED_KEEP_DAYS (SPAM_KEEP_DAYS when marked as spam);
+// emails, sent or not, for
 // OUTBOX_KEEP_DAYS, except the emails with a place in line for someone still in it, the newest of
 // which is what they were last told.
 // Returns how many requests and memos it removed.
@@ -606,8 +607,8 @@ async function forget(env, now) {
   // clears its answers).
   const { results: gone } = await db.prepare(`SELECT id, memo_key, audio_key,
       EXISTS (SELECT 1 FROM uploads WHERE request_id = r.id) AS has_uploads FROM requests r WHERE status = 'cancelled'
-    AND cancelled_at < ? AND NOT EXISTS (SELECT 1 FROM payments WHERE request_id = r.id)
-    AND NOT EXISTS (SELECT 1 FROM plans WHERE request_id = r.id) LIMIT ?`).bind(daysAgo(CANCELLED_KEEP_DAYS), RETENTION_BATCH).all();
+    AND (cancelled_at < ? OR (spam_from IS NOT NULL AND cancelled_at < ?)) AND NOT EXISTS (SELECT 1 FROM payments WHERE request_id = r.id)
+    AND NOT EXISTS (SELECT 1 FROM plans WHERE request_id = r.id) LIMIT ?`).bind(daysAgo(CANCELLED_KEEP_DAYS), daysAgo(SPAM_KEEP_DAYS), RETENTION_BATCH).all();
   if (gone.length) {
     const keys = gone.flatMap((row) => [row.memo_key, row.audio_key]).filter(Boolean);
     if (keys.length && files) await files.delete(keys);

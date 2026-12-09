@@ -164,6 +164,33 @@ test('Delete for good erases the copies and a folder with nothing else in it', a
   await rm(folder, { recursive: true });
 });
 
+test('Spam removes a folder with nothing else in it and takes none of its files; Not spam brings both back', async () => {
+  const { env, db, folder, pass } = await setup();
+  const scam = await makeRequest(env, { recipient: 'Royal Fox', video: 'yes' });
+  const worked = await makeRequest(env, { recipient: 'Started on it', email: 'w@example.com' });
+  await pass();
+  const scamDir = path.join(folder, db.one('SELECT folder FROM requests WHERE id = ?', scam.id).folder);
+  const workedDir = path.join(folder, db.one('SELECT folder FROM requests WHERE id = ?', worked.id).folder);
+  await writeFile(path.join(workedDir, 'song.logicx'), 'his');
+  await sendFile(env, scam.token, 'a.jpg', jpeg());
+
+  for (const r of [scam, worked]) assert.equal((await admin(env, r.id, { action: 'spam' })).status, 303);
+  const done = await pass();
+  assert.deepEqual(done.errors, []);
+  assert.deepEqual(done.pulled, []);
+  assert.deepEqual(done.deleted, [`#${scam.id} its folder`]);
+  assert.equal(await exists(scamDir), false);
+  assert.deepEqual(await readdir(workedDir), [MARKER, 'song.logicx']);
+  assert.equal(db.one('SELECT state FROM uploads').state, 'ready');
+
+  await admin(env, scam.id, { action: 'not-spam' });
+  const back = await pass();
+  assert.deepEqual(back.errors, []);
+  assert.equal(back.pulled.length, 1);
+  assert.deepEqual(await readdir(path.join(scamDir, MEDIA_FOLDER)), [MANIFEST, 'a.jpg']);
+  await rm(folder, { recursive: true });
+});
+
 test('a wrong key stops the pass before it touches anything', async () => {
   const { folder } = await setup();
   const env = await commissionEnv({ COMMISSION_SYNC_KEY: '0'.repeat(64) });

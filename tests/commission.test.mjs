@@ -474,7 +474,8 @@ test('every move a request can and can’t make', () => {
     'delivered, archived': { status: 'delivered', delivered_at: at, archived_at: at },
     cancelled: { status: 'cancelled', cancelled_at: at },
     'cancelled after delivery': { status: 'cancelled', cancelled_at: at, delivered_at: at },
-    'cancelled, archived': { status: 'cancelled', cancelled_at: at, archived_at: at }
+    'cancelled, archived': { status: 'cancelled', cancelled_at: at, archived_at: at },
+    spam: { status: 'cancelled', cancelled_at: at, cancelled_by: 'jonathan', spam_from: 'requested' }
   };
   const allowed = {
     'let-in': ['held'],
@@ -484,6 +485,8 @@ test('every move a request can and can’t make', () => {
     'buyer-cancel': ['held', 'requested'],
     cancel: ['held', 'requested', 'writing', 'delivered', 'delivered, archived'],
     restore: ['cancelled', 'cancelled, archived'],
+    spam: ['held', 'requested', 'writing'],
+    'not-spam': ['spam'],
     archive: ['delivered', 'delivered, paid', 'cancelled', 'cancelled after delivery'],
     unarchive: ['delivered, archived', 'cancelled, archived'],
     paid: ['delivered', 'delivered, paid', 'delivered, archived'],
@@ -500,6 +503,9 @@ test('every move a request can and can’t make', () => {
   assert.equal(transitionProblem(states.delivered, 'writing'), 'That request is already delivered.');
   assert.equal(transitionProblem(states['delivered, paid'], 'cancel'), 'That song is paid for. Refunds happen in Stripe.');
   assert.match(transitionProblem(states['cancelled after delivery'], 'restore'), /can’t go back in line/);
+  assert.equal(transitionProblem({ status: 'requested', paid_at: at }, 'spam'), 'That song is paid for. Refunds happen in Stripe.');
+  assert.equal(transitionProblem(states.spam, 'restore'), 'That request is marked as spam. Not spam puts it back where it was.');
+  assert.equal(transitionProblem(states.cancelled, 'not-spam'), 'That request isn’t marked as spam.');
   for (const action of Object.keys(TRANSITIONS)) {
     assert.equal(transitionProblem({ ...states.cancelled, deleted_at: at }, action), 'That request was deleted.', action);
   }
