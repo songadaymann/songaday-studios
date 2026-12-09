@@ -5,6 +5,7 @@ import {stripe} from './commission-stripe.mjs';
 import {accessIdentity} from './commission-admin.mjs';
 import {escapeHtml} from './fumble-page.mjs';
 import {handlePatron,patronReady,patronPercent,patronPrice} from './patron-discounts.mjs';
+import {handleOrderTracking} from './store-order-tracking.mjs';
 const LITTLE_PINK_MEN_ORIGIN = 'https://littlepinkmen.com';
 const TOKEN=/^[a-f0-9]{32}$/;
 const now=()=>Math.floor(Date.now()/1000);
@@ -133,6 +134,9 @@ function orderBelongsToStorefront(row, storefront) {
 export async function handleLittlePinkMenStore(request, env) {
  const url = new URL(request.url);
  if (url.origin !== LITTLE_PINK_MEN_ORIGIN) return reply({error:'Unknown storefront.'}, 404);
+ if (/^\/store\/track\/(code|verify|orders|logout)$/.test(url.pathname)) {
+  return handleOrderTracking(request, env, url.pathname, body);
+ }
  if (url.pathname === '/store/catalog' && request.method === 'GET') {
   return reply({
    figures: catalog,

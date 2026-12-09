@@ -1,4 +1,5 @@
 import {handleStore, runStoreOrders} from './store.mjs';
+import {cleanupPosterSignIns} from './store-order-tracking.mjs';
 import { cleanupPatrons } from './patron-discounts.mjs';
 import { handleMonthlyGiving } from './monthly-giving.mjs';
 import { handleTroubadour } from './troubadour.mjs';
@@ -149,7 +150,11 @@ export default {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(runStoreOrders(env));
     ctx.waitUntil(cleanupPatrons(env));
-    if (!controller.cron || controller.cron === '0 14 * * *') ctx.waitUntil(runCommissionDaily(env, new Date(controller.scheduledTime)));
+    if (!controller.cron || controller.cron === '0 14 * * *') {
+      ctx.waitUntil(runCommissionDaily(env, new Date(controller.scheduledTime)));
+      ctx.waitUntil(cleanupPosterSignIns(env, Math.floor(controller.scheduledTime / 1000))
+        .catch(error => console.log('Poster sign-in cleanup unavailable', error?.name ?? 'error')));
+    }
     // The newsletter: the next batch of an issue that's going out (newsletter-send.mjs).
     if (!controller.cron || controller.cron === '*/5 * * * *') {
       ctx.waitUntil(runNewsletterSending(env).catch((error) => console.log('newsletter run failed', error?.name ?? 'error')));

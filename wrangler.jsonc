@@ -49,6 +49,7 @@
     {"name": "DONATE_LIMIT", "namespace_id": "20261124", "simple": {"limit": 60, "period": 60}},
     {"name": "PATRON_LIMIT", "namespace_id": "20261120", "simple": {"limit": 6, "period": 60}},
     {"name": "STORE_LIMIT", "namespace_id": "20261105", "simple": {"limit": 6, "period": 60}},
+    {"name": "ORDER_SIGN_IN_LIMIT", "namespace_id": "20261209", "simple": {"limit": 12, "period": 60}},
     {
       "name": "FUMBLE_LIMIT",
       "namespace_id": "20261020",
