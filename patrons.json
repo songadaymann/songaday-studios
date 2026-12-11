@@ -151,6 +151,14 @@
         { "label": "Instagram", "url": "https://www.instagram.com/nick_krill/" },
         { "label": "Website", "url": "https://nickkrill.com" }
       ]
+    },
+    {
+      "name": "Nina Beckhardt",
+      "bio": "Founder of The Naming Group. She helps companies name products and build naming systems that make sense across their brands.",
+      "image": "/assets/patrons/nina-beckhardt.jpg",
+      "links": [
+        { "label": "LinkedIn", "url": "https://www.linkedin.com/in/ninabeckhardt/" }
+      ]
     }
   ]
 }
