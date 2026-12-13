@@ -48,8 +48,9 @@ await cp('plugins', 'dist/plugins', { recursive: true, filter: (source) => !sour
 // songaday.studio/node: the video for the NODE WHATIF residency application, a standalone page
 // that nothing links to. Its font is Press Start 2P (SIL Open Font License; node/README.md).
 await cp('node', 'dist/node', { recursive: true, filter: (source) => !source.endsWith('.DS_Store') && !source.endsWith('.md') });
-// Bio link page (songaday.studio/links), also static; the Worker fills in today's song.
+// Bio link page (songaday.studio/links); the Worker fills in today's song and the sign-up form.
 await cp('links', 'dist/links', { recursive: true, filter: (source) => !source.endsWith('.DS_Store') });
+await cp('newsletter-page.js', 'dist/links/newsletter-page.js');
 if (existsSync('assets')) {
   // Videos are served from R2 (node upload-media.mjs), so they stay out of dist/.
   const isVideo = (source) => MEDIA_PATH.test('/' + source.split(path.sep).join('/'));

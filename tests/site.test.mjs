@@ -458,6 +458,39 @@ test('the links page gets today’s song as a YouTube link', async () => {
   assert.match(renderTodaySongLink(song, 6504), /Latest song/);
 });
 
+test('the links page embeds the mailing list form only while sign-ups are open', async () => {
+  const handlers = new Map();
+  globalThis.HTMLRewriter = class {
+    on(selector, handler) { handlers.set(selector, handler); return this; }
+    transform(response) { return response; }
+  };
+  const env = {
+    ASSETS: { fetch: async () => new Response('<div id="mailing-list"></div>', { headers: { 'Content-Type': 'text/html' } }) },
+    COMMISSIONS_DB: {}, TURNSTILE_SITE_KEY: 'site-key', TURNSTILE_SECRET_KEY: 'secret-key', NEWSLETTER_SIGNUPS: 'open'
+  };
+  async function slot(url, bindings) {
+    handlers.clear();
+    await worker.fetch(new Request(url, { method: 'HEAD' }), bindings);
+    let html = null;
+    handlers.get('#mailing-list')?.element({ setInnerContent(content) { html = content; } });
+    return html;
+  }
+  try {
+    const links = 'https://songaday.studio/links/';
+    const form = await slot(links, env);
+    assert.ok(form.includes('action="/newsletter/subscribe?from=links"'));
+    assert.match(form, /data-sitekey="site-key" data-action="newsletter"/);
+    assert.ok(form.includes('src="/links/newsletter-page.js"'));
+    assert.doesNotMatch(form, /secret-key/);
+    const sent = await slot(links + '?newsletter=sent', env);
+    assert.match(sent, /Check your email to confirm/);
+    assert.doesNotMatch(sent, /<form/);
+    assert.equal(await slot(links, { ...env, NEWSLETTER_SIGNUPS: '' }), null);
+  } finally {
+    delete globalThis.HTMLRewriter;
+  }
+});
+
 test('every link on the links page goes somewhere', async () => {
   const html = await readFile(new URL('links/index.html', root), 'utf8');
   const local = [...html.matchAll(/href="(\/[^"]*)"/g)].map((match) => match[1]).filter((href) => !href.startsWith('/assets/'));

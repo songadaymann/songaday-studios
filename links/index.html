@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' https: data:; style-src 'unsafe-inline';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' https: data:; style-src 'unsafe-inline'; script-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; connect-src 'self' https://challenges.cloudflare.com; form-action 'self'; base-uri 'none';">
 <title>Jonathan Mann · Song A Day</title>
 <meta name="description" content="Jonathan Mann has written a song every day since January 1, 2009. Today's song, every song, games, plugins, and how to help.">
 <meta property="og:title" content="Jonathan Mann · Song A Day">
@@ -19,8 +19,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/assets/icons/tunes.png">
 <style>
-/* The bio link for Instagram, TikTok and X: one narrow column of big tap targets. No script;
-   the Worker fills in today's song and its number. */
+/* The bio link for Instagram, TikTok and X: one narrow column of big tap targets.
+   The Worker fills in today's song and the mailing list form. */
 :root {
   --ink: #000;
   --white: #fff;
@@ -68,6 +68,19 @@ h1 { margin: 4px 0 0; font-size: 1.75rem; font-weight: 700; letter-spacing: -.04
 .link-red { border-color: var(--red-button); background: var(--red-button); }
 .link-red > span, .link-red::after { color: var(--white); }
 .link-red:hover, .link-red:active { border-color: var(--white); }
+
+.link-signup { display: grid; gap: 6px; border: 2px solid var(--hairline); padding: 12px 16px; }
+.link-signup h2 { margin: 0; font-size: 1.0625rem; line-height: 1.2; }
+.link-signup p { margin: 0; color: #b3b3b3; font-size: .875rem; line-height: 1.3; }
+.link-signup form { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; margin-top: 4px; }
+.link-signup label, .link-signup .commission-trap { position: absolute; left: 0; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.link-signup input[type="email"], .link-signup button { grid-row: 1; min-width: 0; min-height: 44px; padding: 8px 10px; border: 1px solid #b3b3b3; border-radius: 0; font: inherit; font-size: 1rem; }
+.link-signup input[type="email"] { grid-column: 1; background: var(--ink); color: var(--white); }
+.link-signup button { grid-column: 2; background: var(--white); color: var(--ink); font-weight: 700; cursor: pointer; }
+.link-signup :is(input, button):focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+.link-signup .cf-turnstile, .link-signup .commission-status, .link-signup noscript { grid-column: 1 / -1; }
+.link-signup .commission-status:not(:empty) { padding-top: 8px; }
+.link-signup .link-signup-note { color: var(--white); font-weight: 700; }
 
 /* Games, WAMP, Plugins and Films: what most people tap from a bio, so they're big squares. */
 .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 6px 6px 6px 0; }
@@ -124,7 +137,9 @@ footer p a { display: inline-flex; align-items: center; min-height: 44px; }
     <a class="link" href="https://www.youtube.com/channel/UCvj5S3f10rO6CoibatfRGzg"><strong>Today’s song</strong><span>On YouTube, like every one since 2009.</span></a>
   </div>
 
-  <a class="link" href="/newsletter"><strong>Mailing list</strong><span>Get very very occasional emails from me about new games, plugins, apps, and music I’m working on.</span></a>
+  <div id="mailing-list">
+    <a class="link" href="/newsletter"><strong>Mailing list</strong><span>Get very very occasional emails from me about new games, plugins, apps, and music I’m working on.</span></a>
+  </div>
 
   <a class="store" href="/store/" aria-labelledby="store-title" aria-describedby="store-shelf">
     <strong class="store-title" id="store-title">Store <span aria-hidden="true">→</span></strong>

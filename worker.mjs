@@ -9,7 +9,7 @@ import { MEDIA_PATH, serveMedia } from './media.mjs';
 import { FILMS_FEED_URL, parseFeed, renderFilms } from './films.mjs';
 import { handleFumble } from './fumble.mjs';
 import { handleCommission, runCommissionDaily } from './commission.mjs';
-import { handleNewsletter } from './newsletter.mjs';
+import { handleNewsletter, renderLinksSignup } from './newsletter.mjs';
 import { runNewsletterSending } from './newsletter-send.mjs';
 import { SONGS_FEED_URL, latestSong, renderTodaySong, renderTodaySongLink } from './today-song.mjs';
 import { songDate } from './calendar.mjs';
@@ -300,6 +300,12 @@ async function route(request, env, ctx) {
         const render = path === '/links' ? renderTodaySongLink : renderTodaySong;
         if (song) element.setInnerContent(render(song, number), { html: true });
       }
+    });
+  }
+  if (path === '/links') {
+    const signup = renderLinksSignup(env, url);
+    if (signup) rewriter.on('#mailing-list', {
+      element(element) { element.setInnerContent(signup, { html: true }); }
     });
   }
   if (pressPromise) {

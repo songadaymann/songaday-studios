@@ -94,6 +94,19 @@ test('signing up makes a pending address and emails a link to a confirm page', a
   assert.match(page, /Check your email to confirm\./);
 });
 
+test('bio link sign-ups send the same confirmation and return to the bio link', async () => {
+  const env = await newsletterEnv();
+  const stub = fakeFetch([turnstileRoute(HUMAN)]);
+  const response = await call(env, '/newsletter/subscribe?from=links',
+    urlencoded({ email: 'pat@example.com', 'cf-turnstile-response': 'token' }), stub);
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get('Location'), '/links/?newsletter=sent#mailing-list');
+  const row = subscriber(env, 'pat@example.com');
+  assert.equal(row.source, 'links');
+  assert.equal(row.status, 'pending');
+  assert.equal(tokenIn(sent(env)[0]), row.token);
+});
+
 test('every sign-up answers the same, whatever the address’s state, and only some get an email', async () => {
   const env = await newsletterEnv();
   const answers = [];

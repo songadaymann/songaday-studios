@@ -276,18 +276,39 @@ async function sentIssues(env) {
   return answer?.results ?? [];
 }
 
-export function renderSignupPage({ siteKey, closed = null, note = '', error = '', email = '', issues = [] }) {
+const TURNSTILE_SCRIPT = 'https://challenges.cloudflare.com/turnstile/v0/api.js';
+const SENT_NOTE = 'Check your email to confirm. If it isn’t there in a few minutes, look in spam.';
+
+function renderSignupForm({ siteKey, email = '', links = false }) {
   // The callbacks are newsletter-page.js's, which holds a press until Turnstile has its token.
-  const form = closed ? `<p class="commission-closed">${escapeHtml(closed)}</p>` : `<form class="commission-form" method="post" action="/newsletter/subscribe" data-newsletter>
+  return `<form class="commission-form" method="post" action="/newsletter/subscribe${links ? '?from=links' : ''}" data-newsletter>
   <label for="n-email">Your email</label>
-  <input id="n-email" type="email" name="email" maxlength="${NEWSLETTER_LIMITS.email}" required autocomplete="email" value="${escapeHtml(email)}">
+  <input id="n-email" type="email" name="email" maxlength="${NEWSLETTER_LIMITS.email}" required autocomplete="email"${links ? ' placeholder="Your email"' : ''} value="${escapeHtml(email)}">
   <input class="commission-trap" type="text" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
-  <div class="cf-turnstile" data-sitekey="${escapeHtml(siteKey ?? '')}" data-action="newsletter" data-theme="dark" data-appearance="interaction-only" data-callback="newsletterChecked" data-expired-callback="newsletterExpired" data-error-callback="newsletterError"></div>
+  <div class="cf-turnstile" data-sitekey="${escapeHtml(siteKey ?? '')}" data-action="newsletter" data-theme="dark" data-appearance="interaction-only"${links ? ' data-size="compact"' : ''} data-callback="newsletterChecked" data-expired-callback="newsletterExpired" data-error-callback="newsletterError"></div>
   <noscript><p class="commission-status">This form needs JavaScript for its check that you’re human.</p></noscript>
   <button type="submit">Sign up</button>
   <p class="commission-status" data-status role="status" aria-live="polite"></p>
-</form>
-<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>`;
+</form>`;
+}
+
+export function renderLinksSignup(env, url) {
+  if (closedReason(env)) return null;
+  const content = url.searchParams.get('newsletter') === 'sent'
+    ? `<p class="link-signup-note" role="status">${escapeHtml(SENT_NOTE)}</p>`
+    : `${renderSignupForm({ siteKey: env.TURNSTILE_SITE_KEY, links: true })}
+<script src="/links/newsletter-page.js" defer></script>
+<script src="${TURNSTILE_SCRIPT}" defer></script>`;
+  return `<section class="link-signup" aria-labelledby="link-signup-title">
+  <h2 id="link-signup-title">Mailing list</h2>
+  <p>${escapeHtml(NEWSLETTER_SIGNUP_COPY)}</p>
+  ${content}
+</section>`;
+}
+
+export function renderSignupPage({ siteKey, closed = null, note = '', error = '', email = '', issues = [] }) {
+  const form = closed ? `<p class="commission-closed">${escapeHtml(closed)}</p>` : `${renderSignupForm({ siteKey, email })}
+<script src="${TURNSTILE_SCRIPT}" async defer></script>`;
   const past = issues.length ? `
 <h2 id="past-title">Past emails</h2>
 <ul class="commission-list" aria-labelledby="past-title">
@@ -301,8 +322,6 @@ ${note ? `<p class="commission-note" role="status">${escapeHtml(note)}</p>\n` : 
   };
 }
 
-const SENT_NOTE = 'Check your email to confirm. If it isn’t there in a few minutes, look in spam.';
-
 async function signupPage(request, env, url, { status = 200, error = '', email = '' } = {}) {
   const content = renderSignupPage({
     siteKey: env.TURNSTILE_SITE_KEY, closed: closedReason(env), error, email,
@@ -315,7 +334,8 @@ async function subscribe(request, env, url, ctx) {
   // A problem shows the page again with the address they typed; a success goes back to the page
   // with a note. Every outcome for a real address is that same success.
   const again = (status, error, email = '') => signupPage(request, env, url, { status, error, email });
-  const done = () => redirect('/newsletter?sent');
+  const links = url.searchParams.get('from') === 'links';
+  const done = () => redirect(links ? '/links/?newsletter=sent#mailing-list' : '/newsletter?sent');
 
   const closed = closedReason(env);
   if (closed) return again(503, closed);
@@ -335,7 +355,7 @@ async function subscribe(request, env, url, ctx) {
     return again(403, 'The human check didn’t go through. Try again.', email);
   }
 
-  const claimed = await subscribeAddress(env, email, { source: cleanSource(form.get('source')) });
+  const claimed = await subscribeAddress(env, email, { source: links ? 'links' : cleanSource(form.get('source')) });
   // The email goes out after the answer, so how long the answer takes says nothing either.
   // (Tests pass no ctx, so there it's awaited.)
   if (claimed) await later(ctx, deliverConfirmation(env, claimed));
