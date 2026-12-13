@@ -13,6 +13,7 @@ import { pressSnapshot, renderPress, renderPressSummary } from "./press.mjs";
 import { renderCalendar } from "./calendar.mjs";
 import { renderDirectory, renderEverything, validateProjects } from "./projects.mjs";
 import { patronProblems, renderPatronFaces, renderPatrons } from "./patrons.mjs";
+import { NEWSLETTER_SIGNUP_COPY } from "./newsletter-config.mjs";
 import { BUDGETS } from "./troubadour.mjs";
 import { BUSINESS_BUDGETS } from "./business.mjs";
 import { DATA_CARD, SHARE_CARDS, SHARE_SIZE, shareImageUrl } from "./share-images.mjs";
@@ -420,7 +421,7 @@ const newsletterJs = await source("newsletter-page.js");
 const newsletterHash = createHash("sha256").update(inlineScript(newsletterJs), "utf8").digest("base64");
 await writePage("newsletter/shell.html", documentHtml({
   title: "Mailing list · Song A Day Studio",
-  description: "Jonathan Mann’s mailing list: very very very very very very very very occasional emails from the guy who has written a song every day since 2009.",
+  description: NEWSLETTER_SIGNUP_COPY,
   url: "https://songaday.studio/newsletter",
   share: "newsletter",
   body: hostedMedia(withChrome(`<div class="labs-page text-page commission-page newsletter-page" id="top">

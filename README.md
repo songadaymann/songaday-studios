@@ -1129,9 +1129,8 @@ a lower-bitrate preview for unpaid songs is the real fix.
 
 ## Newsletter
 
-Built 2026-12-01 and not set up yet: nothing below has been done in AWS or Cloudflare, the
-migration hasn't been applied, and `NEWSLETTER_SIGNUPS` is empty, so `/newsletter` says
-"Sign-ups open soon."
+Public sign-ups opened on 2026-12-13. The newsletter migration is applied, Amazon SES has
+production access in `us-east-1`, and `NEWSLETTER_SIGNUPS` is `"open"`.
 
 https://songaday.studio/newsletter is Jonathan's own mailing list, so he can email the people who
 want to hear from him without a mailing-list company in between. He owns the list (it's a table

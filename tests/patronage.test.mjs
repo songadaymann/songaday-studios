@@ -33,9 +33,13 @@ test('the donation ask names the first goal beside the form, and the goals come 
     assert.deepEqual([...ladder.matchAll(/<dd>(\$[\d,]+)<span class="patronage-match-unit">\/month<\/span><\/dd>/g)].map((match) => match[1]), [first, dream]);
     assert.doesNotMatch(home, /\{\{GOAL_/);
 
-    // The bio link page is a static file, so its copy is checked against the same figure.
+    // The bio link page keeps the same goal and puts the patron ask before the song.
     const links = await readFile(new URL('links/index.html', root), 'utf8');
-    assert.ok(links.includes(`Become a monthly patron. First goal: ${first} a month.`));
+    const linkAsk = links.match(/<a class="link link-red" href="\/donate">([\s\S]*?)<\/a>/);
+    assert.ok(linkAsk);
+    assert.match(linkAsk[1], /<strong>Song A Day Patronage<\/strong>/);
+    assert.ok(linkAsk[1].includes(`Become a monthly patron. First goal: ${first} a month.`));
+    assert.ok(linkAsk.index < links.indexOf('id="today"'));
 
     // Goals only: no running total and no progress bar anywhere on the home page.
     const visible = home.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/g, '');

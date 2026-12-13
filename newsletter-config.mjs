@@ -1,5 +1,7 @@
-// songaday.studio/newsletter: the numbers. The public routes (newsletter.mjs), the admin and the
+// songaday.studio/newsletter: shared settings. The public routes (newsletter.mjs), the admin and the
 // sending cron all read these, so they can't disagree. See README.md, "Newsletter".
+
+export const NEWSLETTER_SIGNUP_COPY = 'Get very very occasional emails from me about new games, plugins, apps, and music I’m working on.';
 
 // A confirmation link works for this many days after the last confirmation email.
 export const NEWSLETTER_CONFIRM_DAYS = 7;

@@ -17,7 +17,7 @@ import { later, newYorkDate, visitorKey } from './commission-core.mjs';
 import { escapeHtml } from './fumble-page.mjs';
 import {
   NEWSLETTER_ARCHIVE_LIST, NEWSLETTER_CONFIRM_DAILY_MAX, NEWSLETTER_CONFIRM_DAYS, NEWSLETTER_CONFIRM_MAX_SENDS, NEWSLETTER_FORM_MAX_BYTES, NEWSLETTER_LIMITS,
-  NEWSLETTER_RESEND_MINUTES, NEWSLETTER_RESERVED_SLUGS, NEWSLETTER_SLUG
+  NEWSLETTER_RESEND_MINUTES, NEWSLETTER_RESERVED_SLUGS, NEWSLETTER_SIGNUP_COPY, NEWSLETTER_SLUG
 } from './newsletter-config.mjs';
 import { renderIssueBody, sendConfirmEmail } from './newsletter-email.mjs';
 
@@ -296,7 +296,7 @@ ${issues.map((issue) => `  <li><a href="/newsletter/${escapeHtml(issue.slug)}">$
   return {
     title: 'Mailing list',
     main: `<h1>mailing list</h1>
-<p class="commission-lead">very very very very very very very very occasional emails</p>
+<p class="commission-lead">${escapeHtml(NEWSLETTER_SIGNUP_COPY)}</p>
 ${note ? `<p class="commission-note" role="status">${escapeHtml(note)}</p>\n` : ''}${error ? `<p class="commission-error" role="alert">${escapeHtml(error)}</p>\n` : ''}${form}${past}`
   };
 }
