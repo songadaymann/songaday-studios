@@ -156,8 +156,8 @@ test('press/press.json is the Public tab: every row valid, in order, and it surv
   assert.ok(!snapshot.some((entry) => entry.id === 'JM-084' || entry.title.includes('Unknown Country Singer')));
   const game = snapshot.filter((entry) => entry.project === 'Super Macklemore 64');
   assert.deepEqual(game.map(({ outlet, url }) => [outlet, new URL(url).pathname]), [
-    ['Al Jazeera', '/video/newsfeed/2026/9/18/super-macklemore-64-video-game-mocks-sheeran-concert-controversy'],
-    ['AJ+', '/reel/28754999974095518/']
+    ['AJ+', '/reel/28754999974095518/'],
+    ['Al Jazeera', '/video/newsfeed/2026/9/18/super-macklemore-64-video-game-mocks-sheeran-concert-controversy']
   ]);
   assert.deepEqual(pressFromCsv('\uFEFF' + sheetCsv(snapshot)).items, snapshot);
 });
