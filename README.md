@@ -478,7 +478,7 @@ and `wallet_only`.
   title doesn't show. Rating A makes it featured; Rating F keeps it off. Tick Wallet only for a
   piece that's about buying the NFTs, like a marketplace's own blog (see below). Format decides
   the filter: one that includes "podcast episode" or "podcast interview", or starts with
-  "radio", is Podcasts & radio; one that starts with "TV", "talk" or "interview / video", or
+  "radio", is Podcasts & radio; one that starts with "TV", "talk", "Facebook Reel" or "interview / video", or
   includes "livestream", is TV & video; everything else is Press. Project decides the project
   filter (see "Project groups" below).
 - **One-time setup.** In the sheet, File > Share > Publish to web:
@@ -523,7 +523,7 @@ have a link and aren't rated F, sorted newest first:
   link, IF(TRIM(arc)<>"", TRIM(arc), TRIM(src)),
   low,  LOWER(fmt),
   kd,   IF(REGEXMATCH(low,"podcast episode|podcast interview|^radio"), "Podcasts & radio",
-        IF(REGEXMATCH(low,"^tv|livestream|^talk|^interview / video"), "TV & video", "Press")),
+        IF(REGEXMATCH(low,"^tv|livestream|^talk|^facebook reel|^interview / video"), "TV & video", "Press")),
   keep, (LEFT(ids,3)="JM-")*(stat="Source found")*(link<>"")*(grade<>"F"),
   body, FILTER(HSTACK(ids, when, outl, ttl, kd, fmt, subj, proj, link, who, grade="A", UPPER(TO_TEXT(wal))="TRUE"), keep),
   VSTACK({"id","date","outlet","title","kind","format","subject","project","url","byline","featured","wallet_only"},
@@ -557,6 +557,7 @@ maps its values to the groups in the menu, each with a short slug for the addres
 | Coldplay Canoodle | `coldplay` | Coldplay Canoodle |
 | The Mario Opera | `mario-opera` | The Mario Opera |
 | WAMP | `wamp` | WAMP, WAMP / AI-built projects |
+| Super Macklemore 64 | `macklemore` | Super Macklemore 64 |
 | X-Play: The Musical | `x-play` | X-Play: The Musical |
 
 Case doesn't matter. A value no group lists goes under **Other**, which is in the menu only

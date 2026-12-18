@@ -34,6 +34,7 @@ export const PRESS_PROJECTS = [
   { slug: 'coldplay', label: 'Coldplay Canoodle', projects: ['Coldplay Canoodle'] },
   { slug: 'mario-opera', label: 'The Mario Opera', projects: ['The Mario Opera'] },
   { slug: 'wamp', label: 'WAMP', projects: ['WAMP', 'WAMP / AI-built projects'] },
+  { slug: 'macklemore', label: 'Super Macklemore 64', projects: ['Super Macklemore 64'] },
   { slug: 'x-play', label: 'X-Play: The Musical', projects: ['X-Play: The Musical'] }
 ];
 export const PRESS_OTHER = { slug: 'other', label: 'Other' };

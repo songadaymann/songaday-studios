@@ -147,13 +147,18 @@ test('rows come out newest first, and a repeated id keeps its first row', () => 
 test('press/press.json is the Public tab: every row valid, in order, and it survives a trip through CSV', () => {
   assert.deepEqual(checked.problems, []);
   assert.deepEqual(checked.items, snapshot, 'the snapshot is already clean and sorted');
-  assert.equal(snapshot.length, 183);
+  assert.equal(snapshot.length, 185);
   for (const entry of snapshot) assert.deepEqual(Object.keys(entry), PRESS_COLUMNS, entry.id);
   assert.equal(snapshot.filter((entry) => entry.featured).length, 21);
   assert.deepEqual(snapshot.filter((entry) => entry.wallet_only).map((entry) => entry.id), ['JM-112']);
   // TIME's piece on Oliver Anthony (JM-084) mentions the response song in one sentence. The sheet
   // marks it "Mention only", so it's off the page.
   assert.ok(!snapshot.some((entry) => entry.id === 'JM-084' || entry.title.includes('Unknown Country Singer')));
+  const game = snapshot.filter((entry) => entry.project === 'Super Macklemore 64');
+  assert.deepEqual(game.map(({ outlet, url }) => [outlet, new URL(url).pathname]), [
+    ['Al Jazeera', '/video/newsfeed/2026/9/18/super-macklemore-64-video-game-mocks-sheeran-concert-controversy'],
+    ['AJ+', '/reel/28754999974095518/']
+  ]);
   assert.deepEqual(pressFromCsv('\uFEFF' + sheetCsv(snapshot)).items, snapshot);
 });
 
@@ -172,7 +177,7 @@ test('nothing from the sheet reaches the page as HTML', () => {
 test('the page: featured first, every row by year, links that open in a new tab', () => {
   const html = renderPress(checked.items);
   assert.ok(html.indexOf('id="press-featured-title"') < html.indexOf('id="press-list-title"'));
-  assert.match(html, /^<p class="press-jump"><a href="#press-list">All <span data-press-count>182<\/span>, newest first <span aria-hidden="true">↓<\/span><\/a><\/p>/);
+  assert.match(html, /^<p class="press-jump"><a href="#press-list">All <span data-press-count>184<\/span>, newest first <span aria-hidden="true">↓<\/span><\/a><\/p>/);
   assert.match(html, /<h2 id="press-list-title">All of it, newest first<\/h2>/);
   // The eight newest featured pieces, then the other 13 behind a summary that works without JavaScript.
   assert.equal((html.match(/class="press-card"/g) ?? []).length, 21);
@@ -182,8 +187,8 @@ test('the page: featured first, every row by year, links that open in a new tab'
   assert.equal((more.split('</details>')[0].match(/class="press-card"/g) ?? []).length, 13);
   const featuredDates = [...html.matchAll(/class="press-date"><time datetime="([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual(featuredDates, [...featuredDates].sort().reverse(), 'featured, newest first');
-  assert.equal((html.match(/class="press-item"/g) ?? []).length, 183);
-  assert.equal((html.match(/target="_blank" rel="noopener"/g) ?? []).length, 21 + 183);
+  assert.equal((html.match(/class="press-item"/g) ?? []).length, 185);
+  assert.equal((html.match(/target="_blank" rel="noopener"/g) ?? []).length, 21 + 185);
   const years = [...html.matchAll(/<h3 id="press-(\d{4})">/g)].map((match) => Number(match[1]));
   assert.deepEqual(years, [...years].sort((a, b) => b - a));
   assert.equal(years[0], 2026);
@@ -200,7 +205,7 @@ test('the page: featured first, every row by year, links that open in a new tab'
   assert.match(html, /<p class="press-status" role="status"><\/p>/, 'no count line on All: the opening line has it');
   assert.match(html, /<a class="press-clear" href="\/press\/#press-list" hidden>Clear filters<\/a>/);
   assert.equal(renderPressSummary(checked.items),
-    'Press, podcasts, radio and TV about me and what I make since 2006: <span data-press-count>182</span> pieces so far.');
+    'Press, podcasts, radio and TV about me and what I make since 2006: <span data-press-count>184</span> pieces so far.');
 });
 
 test('wallet-only rows are crypto parts: behind data-crypto, and not counted', () => {
@@ -228,12 +233,12 @@ test('wallet-only rows are crypto parts: behind data-crypto, and not counted', (
 test('a kind filter hides the other rows and the years left empty, and marks its link', () => {
   const html = renderPress(checked.items, { kind: 'tv' });
   const shown = listed(html);
-  assert.equal(shown.length, 183);
+  assert.equal(shown.length, 185);
   assert.ok(shown.every(({ kind, hidden }) => (kind === 'tv') === !hidden));
-  assert.equal(shown.filter(({ kind }) => kind === 'tv').length, 8);
+  assert.equal(shown.filter(({ kind }) => kind === 'tv').length, 10);
   assert.match(html, /<a href="\/press\/\?kind=tv#press-list" data-kind="tv" aria-current="page">TV &amp; video<\/a>/);
   assert.doesNotMatch(html, /data-kind="" aria-current/);
-  assert.match(html, /Showing 8 of 182\./);
+  assert.match(html, /Showing 10 of 184\./);
   // A year is hidden exactly when it has no TV row.
   const years = new Set(snapshot.map((entry) => entry.date.slice(0, 4)));
   const tvYears = new Set(snapshot.filter((entry) => entry.kind === 'TV & video').map((entry) => entry.date.slice(0, 4)));
@@ -247,7 +252,7 @@ test('a kind filter hides the other rows and the years left empty, and marks its
   assert.match(html, /<section class="press-featured" hidden aria-labelledby="press-featured-title">/);
   assert.equal((html.match(/class="press-card"/g) ?? []).length, 21, 'still there, for the page script');
   assert.equal(renderPress(checked.items, { kind: 'nope' }), renderPress(checked.items));
-  assert.match(renderPress(checked.items, { kind: 'podcasts' }), /Showing 29 of 182\./);
+  assert.match(renderPress(checked.items, { kind: 'podcasts' }), /Showing 29 of 184\./);
 });
 
 test('the project groups: every value the sheet uses, in any case; anything else is Other', () => {
@@ -255,7 +260,7 @@ test('the project groups: every value the sheet uses, in any case; anything else
   for (const [project, slug] of [['Song A Day', 'song-a-day'], ['Song A Day / Hugh Mann', 'song-a-day'], ['Career overview', 'song-a-day'],
     ['Selling Song A Day NFTs', 'song-a-day'], ['Crypto Tax Nightmare / Song A Day 6000', 'song-a-day'], ['Suing the SEC', 'sec'],
     ['GameJew', 'gamejew'], ['Coldplay Canoodle', 'coldplay'], ['The Mario Opera', 'mario-opera'], ['WAMP', 'wamp'],
-    ['WAMP / AI-built projects', 'wamp'], ['X-Play: The Musical', 'x-play'], ['  suing THE sec ', 'sec']]) {
+    ['WAMP / AI-built projects', 'wamp'], ['Super Macklemore 64', 'macklemore'], ['X-Play: The Musical', 'x-play'], ['  suing THE sec ', 'sec']]) {
     assert.equal(group(project), slug, project);
   }
   for (const project of ['The Museum of Fumbled Bags', 'Song A Day!', 'WAMP /', '', undefined, null]) assert.equal(group(project), 'other', String(project));
@@ -275,15 +280,15 @@ test('the project and year menus: counts, the newest year first, and only what h
   const html = renderPress(checked.items);
   assert.deepEqual(menu(html, 'project'), [['', '', 'All projects'], ['song-a-day', '', 'Song A Day (134)'], ['sec', '', 'The SEC lawsuit (15)'],
     ['gamejew', '', 'GameJew (14)'], ['coldplay', '', 'Coldplay Canoodle (12)'], ['mario-opera', '', 'The Mario Opera (4)'],
-    ['wamp', '', 'WAMP (2)'], ['x-play', '', 'X-Play: The Musical (1)']]);
+    ['wamp', '', 'WAMP (2)'], ['macklemore', '', 'Super Macklemore 64 (2)'], ['x-play', '', 'X-Play: The Musical (1)']]);
   const years = [...new Set(snapshot.map((entry) => entry.date.slice(0, 4)))];
   assert.equal(years.length, 20);
   const yearMenu = menu(html, 'year');
   assert.deepEqual(yearMenu.map(([value]) => value), ['', ...years], 'every year with a row, newest first (no 2008)');
-  assert.deepEqual(yearMenu.slice(0, 4), [['', '', 'All years'], ['2026', '', '2026 (3)'], ['2025', '', '2025 (22)'], ['2024', '', '2024 (13)']]);
+  assert.deepEqual(yearMenu.slice(0, 4), [['', '', 'All years'], ['2026', '', '2026 (5)'], ['2025', '', '2025 (22)'], ['2024', '', '2024 (13)']]);
   // Each menu adds up to the whole list, as a visitor without a wallet sees it.
   for (const name of ['project', 'year']) {
-    assert.equal(menu(html, name).slice(1).reduce((sum, [, , label]) => sum + Number(label.match(/\((\d+)\)$/)[1]), 0), 182, name);
+    assert.equal(menu(html, name).slice(1).reduce((sum, [, , label]) => sum + Number(label.match(/\((\d+)\)$/)[1]), 0), 184, name);
   }
   assert.match(html, /<label class="press-pick-project"><span>Project<\/span>\s*<select name="project">/);
   assert.match(html, /<label class="press-pick-year"><span>Year<\/span>\s*<select name="year">/);
@@ -319,13 +324,13 @@ test('the project and year filters, alone and with a kind: the other rows, empty
     const label = JSON.stringify(filters);
     const html = renderPress(checked.items, filters);
     const rows = listed(html);
-    assert.equal(rows.length, 183, label);
+    assert.equal(rows.length, 185, label);
     for (const entry of rows) {
       assert.equal(entry.hidden, !Object.entries(filters).every(([name, value]) => entry[name] === value), `${label} ${JSON.stringify(entry)}`);
     }
     const shown = rows.filter((entry) => !entry.hidden && !entry.walletOnly);
     assert.equal(shown.length, count, label);
-    assert.match(html, new RegExp(`<p class="press-status" role="status">Showing ${count} of 182\\.</p>`), label);
+    assert.match(html, new RegExp(`<p class="press-status" role="status">Showing ${count} of 184\\.</p>`), label);
     assert.match(html, /<a class="press-clear" href="\/press\/#press-list">Clear filters<\/a>/, label);
     // No empty year headings: a year shows exactly when one of its rows does.
     assert.deepEqual(shownYears(html), [...new Set(shown.map((entry) => entry.year))], label);
@@ -366,18 +371,18 @@ test('a filter that isn\'t one of the page\'s own is ignored', () => {
 test('the wallet-only row counts only for wallets: in the menus, and in "Showing"', () => {
   // As everyone sees it: JM-112 (Song A Day, 2024) isn't counted, but it's in the list for wallets.
   const year = renderPress(checked.items, { year: '2024' });
-  assert.match(year, /Showing 13 of 182\./);
+  assert.match(year, /Showing 13 of 184\./);
   assert.match(year, /<option value="2024" selected>2024 \(13\)<\/option>/);
   assert.match(year, /<option value="song-a-day">Song A Day \(0\)<\/option>/);
   assert.match(year, /<li class="press-item" data-kind="press" data-project="song-a-day" data-year="2024" data-crypto><div/, 'shown, behind the gate');
-  assert.match(renderPress(checked.items, { project: 'song-a-day' }), /Showing 134 of 182\./);
+  assert.match(renderPress(checked.items, { project: 'song-a-day' }), /Showing 134 of 184\./);
   // The same rows with JM-112 for everyone: what a wallet's page script counts.
   const counted = snapshot.map((entry) => ({ ...entry, wallet_only: false }));
   const withRow = renderPress(counted, { year: '2024' });
-  assert.match(withRow, /Showing 14 of 183\./);
+  assert.match(withRow, /Showing 14 of 185\./);
   assert.match(withRow, /<option value="2024" selected>2024 \(14\)<\/option>/);
   assert.match(withRow, /<option value="song-a-day">Song A Day \(1\)<\/option>/);
-  assert.match(renderPress(counted, { project: 'song-a-day' }), /Showing 135 of 183\./);
+  assert.match(renderPress(counted, { project: 'song-a-day' }), /Showing 135 of 185\./);
 
   // A project or year whose rows are all wallet-only is a crypto part, and can't be picked
   // without a wallet; its year heading waits for a wallet too.
@@ -422,7 +427,7 @@ async function withFetch(handler, run) {
 }
 
 test('the live sheet is read, cached for 15 minutes, and checked before it replaces the snapshot', async () => {
-  const live = [row({ id: 'JM-205', date: '2026-10-22', title: 'Brand new', featured: 'TRUE' }), ...snapshot.slice(0, 100)];
+  const live = [row({ id: 'JM-test-new', date: '2026-10-22', title: 'Brand new', featured: 'TRUE' }), ...snapshot.slice(0, 100)];
   await withFetch(async () => new Response(sheetCsv(live)), async ({ fetched, cache }) => {
     const items = await livePress(CSV_URL);
     assert.equal(items.length, 101);
@@ -462,9 +467,10 @@ test('on any failure, or too few good rows, the live sheet is ignored', async ()
       assert.equal(fetched.length, 1, String(failure));
     });
   }
-  assert.equal(pressMinimum(183), 92);
-  await withFetch(() => new Response(sheetCsv(snapshot.slice(0, 92))), async () => {
-    assert.equal((await livePress(CSV_URL)).length, 92);
+  const minimum = Math.ceil(snapshot.length / 2);
+  assert.equal(pressMinimum(snapshot.length), minimum);
+  await withFetch(() => new Response(sheetCsv(snapshot.slice(0, minimum))), async () => {
+    assert.equal((await livePress(CSV_URL)).length, minimum);
   });
   // The fetch has a timeout.
   await withFetch((url, init) => {
@@ -514,7 +520,7 @@ test('a sheet over PRESS_MAX_BYTES is ignored, and never read past the limit', a
   });
   assert.ok(endless.read.count <= Math.ceil(PRESS_MAX_BYTES / filler.length) + 2, `read ${endless.read.count} pieces`);
   // A good file in small pieces, split inside multi-byte characters, reads whole.
-  const live = [row({ id: 'JM-205', date: '2026-10-22', title: 'Café ☕ “quoted” 🎸' }), ...snapshot.slice(0, 100)];
+  const live = [row({ id: 'JM-test-new', date: '2026-10-22', title: 'Café ☕ “quoted” 🎸' }), ...snapshot.slice(0, 100)];
   const bytes = new TextEncoder().encode(sheetCsv(live));
   const small = pieces((index) => index * 7 < bytes.length ? bytes.slice(index * 7, index * 7 + 7) : null);
   await withFetch(() => small.response, async () => {
@@ -539,7 +545,7 @@ test('nothing reads the clock while press.mjs loads: in a Worker it says 1970 th
   }
   // Checked on first use, in a request, when the clock is right.
   assert.deepEqual(fresh.pressSnapshot().problems, []);
-  assert.equal(fresh.pressSnapshot().items.length, 183);
+  assert.equal(fresh.pressSnapshot().items.length, 185);
 });
 
 // The Worker's /press/ page, with a stand-in HTMLRewriter that records the handlers.
@@ -579,22 +585,23 @@ test('/press/ keeps the built page, swaps in the live sheet, and filters by kind
   assert.equal(filtered.list, renderPress(checked.items, { kind: 'podcasts' }));
   assert.equal(filtered.summary, null);
   assert.equal((await pressPage('/press/?kind=<script>')).list, null);
-  // The no-JavaScript TV filter: the 8 TV rows show, the rest are hidden.
+  // The no-JavaScript TV filter: the 10 TV rows show, the rest are hidden.
   const tv = (await pressPage('/press/?kind=tv')).list;
-  assert.equal((tv.match(/<li class="press-item" data-kind="tv" [^>]*"><div/g) ?? []).length, 8);
+  assert.equal((tv.match(/<li class="press-item" data-kind="tv" [^>]*"><div/g) ?? []).length, 10);
   assert.equal((tv.match(/<li class="press-item" [^>]*hidden>/g) ?? []).length, 175);
-  assert.match(tv, /Showing 8 of 182\./);
+  assert.match(tv, /Showing 10 of 184\./);
 
   // ?project= and ?year=, alone and with ?kind=, the same way, whatever else is in the address.
   for (const [query, filters, count] of [
     ['project=sec', { project: 'sec' }, 15],
+    ['kind=tv&project=macklemore&year=2026', { kind: 'tv', project: 'macklemore', year: '2026' }, 2],
     ['year=2010', { year: '2010' }, 23],
     ['kind=press&project=sec&year=2024', { kind: 'press', project: 'sec', year: '2024' }, 13],
     ['year=2007&project=gamejew&utm_source=bio', { project: 'gamejew', year: '2007' }, 7]
   ]) {
     const page = await pressPage(`/press/?${query}`);
     assert.equal(page.list, renderPress(checked.items, filters), query);
-    assert.match(page.list, new RegExp(`Showing ${count} of 182\\.`), query);
+    assert.match(page.list, new RegExp(`Showing ${count} of 184\\.`), query);
     assert.equal(page.summary, null, query);
   }
   // Made-up filters leave the built page alone, and don't spoil a good one next to them.
@@ -604,13 +611,13 @@ test('/press/ keeps the built page, swaps in the live sheet, and filters by kind
   assert.equal((await pressPage('/press/?year=1999')).list, renderPress(checked.items), 'a year with no rows is the whole list');
   assert.equal((await pressPage('/press/?project=sec&year=nope')).list, renderPress(checked.items, { project: 'sec' }));
 
-  const live = [row({ id: 'JM-205', date: '2026-10-22', title: 'Brand new' }), ...snapshot.slice(0, 100)];
+  const live = [row({ id: 'JM-test-new', date: '2026-10-22', title: 'Brand new' }), ...snapshot.slice(0, 100)];
   await withFetch(async () => new Response(sheetCsv(live)), async ({ fetched }) => {
     const page = await pressPage('/press/?kind=press', { PRESS_CSV_URL: CSV_URL });
     assert.match(page.list, /Brand new/);
     assert.match(page.list, /aria-current="page">Press<\/a>/);
-    // The live sheet's own rows: 2026 has the new one and the snapshot's three.
-    assert.match((await pressPage('/press/?year=2026', { PRESS_CSV_URL: CSV_URL })).list, /Showing 4 of 100\./);
+    // The live sheet's own rows: 2026 has the new one and the snapshot's five.
+    assert.match((await pressPage('/press/?year=2026', { PRESS_CSV_URL: CSV_URL })).list, /Showing 6 of 100\./);
     // JM-112, in the first 100, is wallet-only, so it isn't counted.
     assert.equal(page.summary, 'Press, podcasts, radio and TV about me and what I make since 2014: <span data-press-count>100</span> pieces so far.');
     assert.deepEqual(fetched, [CSV_URL]);
@@ -660,7 +667,7 @@ test('the build writes press/index.html with the studio header and footer, and p
       'now/index.html', 'press/index.html'].map(read));
     assert.match(press, /<title>Press · Song A Day Studio<\/title>/);
     assert.match(press, /<meta property="og:url" content="https:\/\/songaday\.studio\/press\/">/);
-    assert.match(press, /<h1>Press<\/h1>\s*<p id="press-summary">Press, podcasts, radio and TV about me and what I make since 2006: <span data-press-count>182<\/span> pieces so far\.<\/p>/);
+    assert.match(press, /<h1>Press<\/h1>\s*<p id="press-summary">Press, podcasts, radio and TV about me and what I make since 2006: <span data-press-count>184<\/span> pieces so far\.<\/p>/);
     assert.match(press, /<div class="press" id="press">\s*<p class="press-jump">[\s\S]*?<\/p>\s*<section class="press-featured"/);
     assert.match(press, /<details class="press-more">/);
     assert.match(press, /<li class="press-item" data-kind="press" data-project="song-a-day" data-year="2024" data-crypto>/);
@@ -709,25 +716,25 @@ test('update-press.mjs refreshes the snapshot, but won\'t shrink it by half or u
 
     let result = await run(snapshot.slice(0, 5));
     assert.equal(result.code, 1);
-    assert.match(result.output, /Only 5 rows, down from 183\. If rows were removed on purpose, run again with --allow-shrink\. press\/press\.json is unchanged\./);
+    assert.match(result.output, /Only 5 rows, down from 185\. If rows were removed on purpose, run again with --allow-shrink\. press\/press\.json is unchanged\./);
     result = await run(snapshot.map((entry) => ({ ...entry, wallet_only: false })));
     assert.equal(result.code, 1);
     assert.match(result.output, /JM-112 was wallet-only and would now show to everyone\. If that's on purpose, run again with --allow-wallet-change\./);
     assert.equal(await readFile(path.join(dir, 'press/press.json'), 'utf8'), before);
 
     // A new row: written in the sheet's column order, one row per line.
-    const added = row({ id: 'JM-205', date: '2026-10-22', title: 'Brand new' });
+    const added = row({ id: 'JM-test-new', date: '2026-10-22', title: 'Brand new' });
     result = await run([added, ...snapshot]);
     assert.equal(result.code, 0, result.output);
-    assert.match(result.output, /184 rows, 21 featured, 1 wallet-only/);
+    assert.match(result.output, /186 rows, 21 featured, 1 wallet-only/);
     assert.doesNotMatch(result.warnings, /Under Other/, 'every project has a group');
     const after = await saved();
-    assert.equal(after[0].id, 'JM-205');
+    assert.equal(after[0].id, 'JM-test-new');
     assert.deepEqual(after.slice(1), snapshot);
-    assert.equal((await readFile(path.join(dir, 'press/press.json'), 'utf8')).split('\n').length, 184 + 3);
+    assert.equal((await readFile(path.join(dir, 'press/press.json'), 'utf8')).split('\n').length, 186 + 3);
     // A project no group lists is named, once, so it can get one.
     const fumble = (id) => row({ id, date: '2026-10-22', project: 'The Museum of Fumbled Bags' });
-    result = await run([fumble('JM-206'), fumble('JM-207'), ...snapshot]);
+    result = await run([fumble('JM-test-a'), fumble('JM-test-b'), ...snapshot]);
     assert.equal(result.code, 0, result.output);
     assert.match(result.warnings, /^Under Other on the page until PRESS_PROJECTS in press\.mjs lists it: "The Museum of Fumbled Bags"\.$/m);
 
